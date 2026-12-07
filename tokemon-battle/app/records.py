@@ -9,6 +9,8 @@ playdb 테이블 (테이블 생성 API 로 한 번 만든다. README 참고)
 - matches(id, created_at, p1, p2, winner, size, turns, reason)   winner 가 NULL 이면 무승부
 - events(id, created_at, uid, kind, ref)   사용량 집계용 (created_at 은 UTC)
   kind: visit(하루 한 번) / pvp·gym·training(대전 시작, ref = 방 코드)
+- tour_matches(id, created_at, tid, round, p1, p2, winner, reason, room)   대회 경기 (reason: battle / noshow, created_at 은 KST)
+- tour_results(id, created_at, tid, uid, place, rating, wins)              대회 최종 순위 (place 1·2·3·5)
 - bonds(id, uid, mon, battles, updated_at)   포켓몬별 함께 나간 대전 수 (mon = PokeTokenBar 도감 id)
 
 승패·상대전적·레이팅·순위는 matches 만 보고 계산한다. 따로 세는 숫자가 없어서 어긋날 일이 없다.
@@ -31,6 +33,10 @@ EV_STATS = ("hp", "atk", "def", "spa", "spd", "spe")
 EV_MAX_STAT = 252  # 노력값: 한 능력치 최대
 EV_MAX_TOTAL = 510  # 노력값: 합계 최대
 CACHE_SEC = 5.0
+
+
+def _kst_now() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + 9 * 3600))
 
 
 def _use_playdb() -> bool:
@@ -127,6 +133,23 @@ class PlaydbRecords:
                 if not n.affected_rows:
                     pdb.insert_row("bonds", {"uid": uid, "mon": mon, "battles": 1})
 
+    def add_tour_match(self, row: dict) -> None:
+        with self._client() as pdb:
+            pdb.insert_row("tour_matches", dict(row, created_at=_kst_now()))
+
+    def add_tour_results(self, rows: list[dict]) -> None:
+        now = _kst_now()
+        with self._client() as pdb:
+            for r in rows:
+                pdb.insert_row("tour_results", dict(r, created_at=now))
+
+    def tour_results(self) -> list[dict]:
+        with self._client() as pdb:
+            rows = pdb.query(
+                "SELECT tid, uid, place, rating, wins, created_at FROM tour_results ORDER BY id DESC LIMIT 1000"
+            ).records
+        return [dict(r, created_at=str(r["created_at"])) for r in rows]
+
 
 class KVRecords:
     """playdb 를 붙이기 전 임시 저장소. 대전 기록 전체를 JSON 하나로 둔다."""
@@ -190,6 +213,21 @@ class KVRecords:
             for mon in mons:
                 mine[mon] = int(mine.get(mon, 0)) + 1
             store.backend().set(self.O_KEY, json.dumps(allo, ensure_ascii=False).encode(), KV_TTL)
+
+    T_KEY = store.PREFIX + "rec:tour"
+
+    def add_tour_match(self, row: dict) -> None:
+        pass  # 임시 저장소에는 경기 기록을 따로 남기지 않는다 (순위만)
+
+    def add_tour_results(self, rows: list[dict]) -> None:
+        with store.backend().lock(store.PREFIX + "lock:rec"):
+            allr = self._get(self.T_KEY, [])
+            now = _kst_now()
+            allr = [dict(r, created_at=now) for r in rows] + allr
+            store.backend().set(self.T_KEY, json.dumps(allr[:1000], ensure_ascii=False).encode(), KV_TTL)
+
+    def tour_results(self) -> list[dict]:
+        return self._get(self.T_KEY, [])
 
 
 def backend():
@@ -495,3 +533,49 @@ def add_bonds(uid: str, mons: list[str]) -> None:
     mons = sorted({m for m in mons if m})
     if uid and mons:
         backend().add_bonds(uid, mons)
+
+
+# ----------------------------------------------------------------------------
+# 대회
+# ----------------------------------------------------------------------------
+def add_tour_match(row: dict) -> None:
+    backend().add_tour_match(row)
+
+
+def add_tour_results(rows: list[dict]) -> None:
+    backend().add_tour_results(rows)
+    _invalidate()
+
+
+def tour_summary(uid: str, limit: int = 5) -> dict:
+    """최근 대회 결과(상위 4명)와 내 대회 기록 (참가·우승·최고 순위·경기 승)"""
+    rows = _cached("tour", lambda: backend().tour_results())
+    by_tid: dict[str, list] = {}
+    for r in rows:
+        by_tid.setdefault(r["tid"], []).append(r)
+    recent = []
+    for tid, rs in list(by_tid.items())[:limit]:
+        rs.sort(key=lambda r: (r["place"], -r["rating"]))
+        recent.append(
+            {
+                "when": str(rs[0].get("created_at", ""))[:16],
+                "top": [
+                    {"place": r["place"], "name": name_of(r["uid"]), "me": r["uid"] == uid}
+                    for r in rs
+                    if r["place"] <= 3
+                ],
+            }
+        )
+    mine = [r for r in rows if r["uid"] == uid]
+    me = {
+        "played": len(mine),
+        "won": sum(1 for r in mine if r["place"] == 1),
+        "best": min((r["place"] for r in mine), default=None),
+        "wins": sum(int(r.get("wins") or 0) for r in mine),
+    }
+    hall: dict[str, int] = {}
+    for r in rows:
+        if r["place"] == 1:
+            hall[r["uid"]] = hall.get(r["uid"], 0) + 1
+    champs = sorted(hall.items(), key=lambda kv: -kv[1])[:10]
+    return {"recent": recent, "me": me, "champions": [{"name": name_of(u), "n": n, "me": u == uid} for u, n in champs]}
