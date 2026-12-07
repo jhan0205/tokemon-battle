@@ -142,3 +142,42 @@ def test_pogo_switch_defaults_on(env):
     records._invalidate()
     r = c.post("/api/admin/feature", json={"name": "pogo", "on": False}, headers={"x-user": "boss@x"})
     assert r.json()["features"] == {"cine": True, "pogo": False}
+
+
+def test_last_champion_cannot_bring_final_three_next_time(env):
+    c, store, records, tour = env
+    _win_tournament(c, tour)  # u0 이 결승에서 M3, M1, M5 로 우승
+    assert c.get("/api/tour", headers={"x-user": USERS[0]}).json()["banned"] == ["M3", "M1", "M5"]
+    assert c.get("/api/tour", headers={"x-user": USERS[4]}).json()["banned"] == []
+    for i, u in enumerate(USERS):
+        c.post("/api/tour/join", json={"name": "선수%d" % i}, headers={"x-user": u})
+    t = tour.current()
+    assert t["phase"] == "running" and [b["key"] for b in t["bans"][USERS[0]]] == ["k-M3", "k-M1", "k-M5"]
+    m = next(m for m in t["rounds"][0]["matches"] if USERS[0] in (m["a"], m["b"]))
+    bad = c.post("/api/join", json={"code": m["code"], "name": "a", "team": TEAM}, headers={"x-user": USERS[0]})
+    assert bad.status_code == 400 and "M1, M3, M5" in bad.json()["error"]
+    ok_team = [
+        TEAM[0],
+        TEAM[2],
+        TEAM[4],
+        dict(TEAM[0], uid="k-X1"),
+        dict(TEAM[0], uid="k-X2"),
+        dict(TEAM[0], uid="k-X3"),
+    ]
+    ok = c.post("/api/join", json={"code": m["code"], "name": "a", "team": ok_team}, headers={"x-user": USERS[0]})
+    assert ok.status_code == 200
+    # 상대는 같은 포켓몬이어도 상관없다
+    opp = m["b"] if m["a"] == USERS[0] else m["a"]
+    assert (
+        c.post("/api/join", json={"code": m["code"], "name": "b", "team": TEAM}, headers={"x-user": opp}).status_code
+        == 200
+    )
+
+
+def test_ban_lasts_one_tournament_only(env):
+    c, _, records, tour = env
+    _win_tournament(c, tour)
+    # 다음 대회에서 u0 이 우승하지 못하면 (준우승) 그다음 대회에는 금지가 없다
+    records.add_tour_results([{"tid": "next", "uid": USERS[0], "place": 2, "rating": 1000, "wins": 2}])
+    records._invalidate()
+    assert records.tour_ban(USERS[0]) == []

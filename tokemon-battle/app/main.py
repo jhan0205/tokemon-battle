@@ -735,7 +735,16 @@ def tour_state(request: Request) -> dict:
         logger.warning("tokemon-battle: 대회 기록 조회 실패: {}", e)
         summary = {"recent": [], "me": {}, "champions": []}
     feats = records.features()
+    try:  # 내가 이번 대회에 못 데려오는 포켓몬 (진행 중이면 시작 때 정한 것, 아니면 다음 대회 기준)
+        ban = (
+            (t.get("bans") or {}).get(uid, [])
+            if t and t["phase"] == "running" and any(p["uid"] == uid for p in t["players"])
+            else records.tour_ban(uid)
+        )
+    except Exception:  # noqa: BLE001
+        ban = []
     return {
+        "banned": [b["name"] for b in ban],
         "tour": tournament.view(t, uid),
         **summary,
         "cups": _cups(uid) if feats["cine"] else [],

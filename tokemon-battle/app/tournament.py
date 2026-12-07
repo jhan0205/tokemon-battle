@@ -7,6 +7,7 @@
 - 방이 열리고 NO_SHOW 초 안에 안 들어오면: 온 사람 부전승, 둘 다 안 오면 레이팅 높은 쪽이 올라간다.
 - 무승부면 같은 두 사람이 새 방에서 다시 한다.
 - 순위: 우승 1, 준우승 2, 준결승 탈락 3(공동), 8강 탈락 5(공동). 경기·순위는 records 로 남긴다.
+- 직전 대회 우승자는 그 결승 3마리를 이번 대회에 데려올 수 없다 (대회 시작 때 정해 경기 방에 붙인다, room.bans).
 - 우승 보상: 결승에서 고른 3마리(기술 포함)를 남기고, 우승자가 그중 한 마리의 기술 하나를 우승 기술로 고른다.
   그 포켓몬이 그 기술을 대전에서 처음 쓸 때 시네마틱 연출이 나온다 (records.cinematics).
 """
@@ -99,6 +100,15 @@ def _start(t: dict) -> None:
         cur = {}
     for p in t["players"]:
         p["rating"] = int(cur.get(p["uid"], records.START_RATING))
+    t["bans"] = {}
+    for p in t["players"]:
+        try:
+            ban = records.tour_ban(p["uid"], t["id"])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("tokemon-battle: 지난 우승 포켓몬 조회 실패 {}: {}", p["uid"], e)
+            ban = []
+        if ban:
+            t["bans"][p["uid"]] = ban
     t["phase"], t["started"] = "running", time.time()
     _next_round(t, [p["uid"] for p in t["players"]])
 
@@ -137,6 +147,7 @@ def _open_room(t: dict, m: dict) -> None:
         room.tour = {"id": t["id"], "round": len(t["rounds"]), "name": t["rounds"][-1]["name"]}
         room.allowed = [m["a"], m["b"]]
         room.tour_names = [_name(t, m["a"]), _name(t, m["b"])]
+        room.bans = {u: t.get("bans", {})[u] for u in (m["a"], m["b"]) if u in t.get("bans", {})}
         store.save(room)
     m["code"], m["opened"], m["games"] = code, time.time(), m["games"] + 1
 
