@@ -104,3 +104,24 @@ def test_leaving_during_preview_is_forfeit(env):
     c.post("/api/leave", json={"code": code, "pid": pa}, headers={"x-user": "a@x"})
     assert c.get("/api/profile", headers={"x-user": "a@x"}).json()["record"] == {"w": 0, "l": 1, "d": 0}
     assert c.get("/api/profile", headers={"x-user": "b@x"}).json()["record"] == {"w": 1, "l": 0, "d": 0}
+
+
+def test_select_timeout_keeps_saved_moves(env):
+    """팀 공개 시간이 지나 자동으로 골라져도 저장해 둔 기술로 나간다. 못 배우는 기술이면 지금 기술 그대로."""
+    c, store = env
+    code = c.post("/api/create", json={}).json()["code"]
+    team_a = [dict(_mon("A" + n), pref=["thunder-shock", "tackle"]) for n in NAMES[:3]]
+    team_b = [dict(_mon("B" + n), pref=["hydro-pump"]) for n in NAMES[:3]]
+    pa = c.post("/api/join", json={"code": code, "name": "에이", "team": team_a}, headers={"x-user": "a@x"}).json()[
+        "pid"
+    ]
+    pb = c.post("/api/join", json={"code": code, "name": "비", "team": team_b}, headers={"x-user": "b@x"}).json()["pid"]
+    with store.lock(code):
+        room = store.load(code)
+        room.deadline = 1.0
+        store.save(room)
+    a = c.get("/api/state", params={"code": code, "pid": pa}).json()
+    b = c.get("/api/state", params={"code": code, "pid": pb}).json()
+    assert a["phase"] == "battle"
+    assert [m["slug"] for m in a["you"]["team"][0]["moves"]] == ["thunder-shock", "tackle"]
+    assert [m["slug"] for m in b["you"]["team"][0]["moves"]] == ["tackle", "thunderbolt"]
