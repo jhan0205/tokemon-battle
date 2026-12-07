@@ -379,6 +379,12 @@ def build_mon(raw, store):
         },  # 쓰러뜨리면 주는 노력값
         "went": False,  # 대전에 한 번이라도 나갔는지 (트레이닝 노력값은 나간 포켓몬만)
         "bond": clamp_int(raw.get("bond"), 0, 10**6, 0),  # 함께 나간 대전 수 (main 이 저장된 값으로 채움)
+        # 대회 우승 기술: 기술 slug -> 연출에 쓰는 문구. main 이 저장된 값으로 채운다 (화면에서 보낸 값은 버림)
+        "cine": {
+            str(k): str(v)[:40]
+            for k, v in (raw.get("cine") or {}).items()
+            if isinstance(raw.get("cine"), dict) and SLUG_RE.match(str(k))
+        },
     }
     # 연습에서는 레벨을 50 으로 맞추지만, 배운 기술은 원래 레벨 기준
     m["pool"] = move_pool(m["id"], clamp_int(raw.get("learnLevel"), 1, 100, level), moves)
@@ -930,17 +936,26 @@ class Room:
             mv["pp"] = max(0, mv["pp"] - 1)
             d = move_data(mv["slug"])
         slug = mv["slug"]
-        self.say(
-            "%s의 %s!" % (who, mv["name"]),
-            "move",
-            fx={
-                "k": "move",
-                "s": seat,
-                "t": d["type"] or "normal",
-                "c": d["cls"],
-                "self": d["target"] in SELF_TARGETS or slug in ("protect", "rest"),
-            },
-        )
+        fx = {
+            "k": "move",
+            "s": seat,
+            "t": d["type"] or "normal",
+            "c": d["cls"],
+            "self": d["target"] in SELF_TARGETS or slug in ("protect", "rest"),
+        }
+        cine = u.get("cine") or {}
+        if slug in cine and not u["tf"] and slug not in u.setdefault("cineUsed", []):
+            # 대회 우승 기술: 이 대전에서 처음 쓸 때 한 번 시네마틱 (기술 효과는 그대로)
+            u["cineUsed"].append(slug)
+            fx["cine"] = {
+                "id": u["id"],
+                "shiny": u["shiny"],
+                "front": u["front"],
+                "name": u["name"],
+                "label": cine[slug],
+                "move": mv["name"],
+            }
+        self.say("%s의 %s!" % (who, mv["name"]), "move", fx=fx)
         if slug != "protect":
             u["protectCount"] = 0
 
