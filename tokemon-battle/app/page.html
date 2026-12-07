@@ -1009,7 +1009,7 @@ function moveEffects(d){
     fx.push(d.ailChance ? `${d.ailChance}% 확률로 ${a}` : `${a} 상태로 만듦`);
   }
   if(d.sc && d.sc.length){
-    const who = SELF_T.has(d.target) || d.cat === 'damage+raise' || d.cat === 'damage-raise' ? '자신' : '상대';
+    const who = SELF_T.has(d.target) || d.cat === 'damage-raise' ? '자신' : '상대';
     const parts = d.sc.map(([st, n]) => `${STAT_NAME[st] || st} ${sgn(n)}`).join(', ');
     fx.push(`${d.scChance ? d.scChance + '% 확률로 ' : ''}${who} ${parts}`);
   }
@@ -1114,12 +1114,32 @@ function mvRowHTML(mv, on, attr){
 const AIL_OK = new Set(['paralysis', 'burn', 'poison', 'sleep', 'freeze', 'confusion']);
 const STATUS_SPECIAL = {protect: '이번 턴 상대 공격을 막음 (연속으로 쓰면 실패하기 쉬움)', rest: 'HP를 모두 회복하고 잠듦', transform: '상대 포켓몬으로 변신 (능력치·기술을 따라함)'};
 const statusWorks = mv => !!(STATUS_SPECIAL[mv.slug] || (mv.sc && mv.sc.length) || AIL_OK.has(mv.ail) || mv.heal > 0);
+/* 위력 대신 따로 계산하는 공격 기술 (engine.py 의 FIXED_DAMAGE·variable_power 와 맞춘다) */
+const MOVE_CALC = {
+  'dragon-rage': '항상 HP 40만큼 데미지', 'sonic-boom': '항상 HP 20만큼 데미지',
+  'seismic-toss': '내 레벨만큼 데미지', 'night-shade': '내 레벨만큼 데미지', psywave: '내 레벨의 0.5~1.5배만큼 데미지',
+  'super-fang': '상대 남은 HP의 절반만큼 데미지', 'natures-madness': '상대 남은 HP의 절반만큼 데미지', ruination: '상대 남은 HP의 절반만큼 데미지',
+  endeavor: '상대 HP를 내 HP만큼으로 깎음', 'final-gambit': '내 남은 HP만큼 데미지를 주고 나는 기절',
+  flail: '내 HP가 적을수록 위력이 셈 (20~200)', reversal: '내 HP가 적을수록 위력이 셈 (20~200)',
+  'electro-ball': '내가 상대보다 빠를수록 위력이 셈 (40~150)', 'gyro-ball': '내가 상대보다 느릴수록 위력이 셈 (최대 150)',
+  'crush-grip': '상대 HP가 많을수록 위력이 셈 (최대 120)', 'wring-out': '상대 HP가 많을수록 위력이 셈 (최대 120)',
+  'hard-press': '상대 HP가 많을수록 위력이 셈 (최대 100)', punishment: '상대 능력치가 많이 올라 있을수록 위력이 셈 (60~200)',
+  magnitude: '위력이 10~150 사이에서 무작위', return: '위력 102', 'pika-papow': '위력 102', 'veevee-volley': '위력 102',
+};
+/* 원작에서는 모으는 턴이 있지만 이 게임에서는 바로 공격하는 기술 */
+const TWO_TURN = new Set(['solar-beam', 'solar-blade', 'fly', 'dig', 'dive', 'bounce', 'sky-attack', 'skull-bash', 'razor-wind', 'phantom-force', 'shadow-force', 'meteor-beam', 'freeze-shock', 'ice-burn', 'sky-drop', 'electro-shot']);
+const CAT_TODO = new Set(['', 'unique', 'field-effect', 'whole-field-effect', 'force-switch']);
 function moveDesc(mv){
   if(mv.cat === 'ohko') return '일격필살 · 맞으면 상대가 바로 기절 (명중이 낮음)';
   const known = AIL_OK.has(mv.ail) ? mv : {...mv, ail: 'none'};  // 엔진이 처리하지 않는 상태이상(묶기 등)은 빼고 보여 준다
   if(mv.cls !== 'status'){
     const fx = moveEffects(known);
-    return `${mv.power ? '데미지를 줌' : '정해진 만큼 데미지를 줌'}${fx.length ? ' + ' + fx.join(', ') : ''}`;
+    const base = MOVE_CALC[mv.slug] || (mv.power ? '데미지를 줌' : '데미지를 줌 (이 게임에서는 위력 60으로 계산)');
+    const notes = [];
+    if(TWO_TURN.has(mv.slug)) notes.push('이 게임에서는 모으는 턴 없이 바로 공격');
+    else if(!MOVE_CALC[mv.slug] && mv.power && (CAT_TODO.has(mv.cat) || !(AIL_OK.has(mv.ail) || ['none', 'unknown'].includes(mv.ail))))
+      notes.push('원작의 특수 효과는 아직 없음');
+    return `${base}${fx.length ? ' + ' + fx.join(', ') : ''}${notes.length ? ' · ' + notes.join(', ') : ''}`;
   }
   if(!statusWorks(mv)) return '데미지 없음 · 이 게임에서는 아직 효과가 없어요';
   return '데미지 없음 · ' + (STATUS_SPECIAL[mv.slug] || moveEffects(known).join(', '));
