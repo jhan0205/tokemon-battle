@@ -1587,7 +1587,7 @@ async function packTeam(idx = picks){
   return await Promise.all(idx.map(async i => {
     const m = me.mons[i];
     const [frontData, backData] = await Promise.all([pack(m.front), pack(m.back)]);
-    return Object.assign({}, m, {name: shownName(m), frontData, backData});
+    return Object.assign({}, m, {name: shownName(m), frontData, backData, pref: savedSlugs(m) || []});  // 저장한 기술: 시간 초과로 자동 선택될 때도 쓴다
   }));
 }
 /* 그림이 없는 포켓몬(관장 포켓몬): 내 폴더에 같은 포켓몬 그림이 있으면 그걸, 없으면 타입 색 동그라미 */
