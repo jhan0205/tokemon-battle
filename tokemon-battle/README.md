@@ -110,6 +110,14 @@ PokeTokenBar에서 모은 포켓몬으로 사내 동료와 턴제 대전을 하�
   - `tour_matches`: id, created_at(KST), tid VARCHAR(16), round TINYINT, p1, p2, winner VARCHAR(120), reason VARCHAR(12)(battle/noshow), room VARCHAR(8) (index tid)
   - `tour_results`: id, created_at(KST), tid, uid VARCHAR(120), place TINYINT, rating INT(시작 때), wins TINYINT (index uid)
 
+### 우승 보상: 우승 기술 시네마틱
+
+- 결승이 끝나면 우승자가 결승에서 고른 3마리(그 경기 때 든 기술 포함)를 남긴다. 결승을 부전승으로 이기면 데려온 포켓몬 앞 3마리.
+- 우승자는 대회 탭 `우승 보상`에서 그중 한 마리의 기술 하나를 우승 기술로 정한다 (대회마다 한 번, 바꿀 수 없음). 정하기 전에 연출을 미리 볼 수 있다.
+- 그 포켓몬이 대전(일반·대회·연습 모두)에서 그 기술을 처음 쓸 때 화면 전체 컷인이 나온다: 그 포켓몬의 공식 일러스트(이로치면 이로치), `대회 우승 · 날짜`, 기술 이름, 기술 타입 색 입자. 상대와 관전자도 같이 본다. 기술 효과는 그대로, 대전마다 기술당 한 번, 변신 중에는 안 나온다. 움직임 줄이기 설정이면 정지 화면만 잠깐.
+- 우승 기술은 서버가 대전에 들어갈 때 붙인다 (`records.cinematics`, 화면에서 보낸 값은 버림).
+- 저장: playdb `champions`: id, created_at(KST), tid, uid, mons TEXT(JSON), mon VARCHAR(64)(포켓몬 고유 id), slug VARCHAR(64), picked_at (index uid). 고르기 전에는 mon·slug 가 NULL
+
 ## 사용량 (나만 보는 대시보드)
 
 - 서버가 playdb `events`(created_at UTC, uid, kind, ref)에 남긴다: `visit` 하루 한 번(Redis 키로 중복 거름), 대전 시작 `pvp`(두 사람 몫)·`gym`·`training`(ref = 방 코드). 실패해도 게임에는 영향 없음.
