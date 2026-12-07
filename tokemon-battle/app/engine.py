@@ -192,6 +192,15 @@ def variable_power(slug, u, t, u_spe, t_spe):
 
 
 SLUG_RE = re.compile(r"^[a-z0-9-]{1,40}$")
+FX_AILMENTS = {
+    "paralysis",
+    "burn",
+    "poison",
+    "tox",
+    "sleep",
+    "freeze",
+    "confusion",
+}  # 공격 기술 추가 효과로 거는 상태이상
 
 
 # ----------------------------------------------------------------------------
@@ -371,12 +380,20 @@ def fresh_volatile(m):
     m["tf"] = None
     if m.get("status") == "tox":
         m["toxN"] = 1
+    mim = (m.get("vol") or {}).get("mimic")
+    if mim and mim[0] < len(m["moves"]):  # 흉내내기로 배운 기술은 교체하면 원래대로
+        m["moves"][mim[0]] = mim[1]
+    m["vol"] = {}  # 교체하면 사라지는 특수 효과 (move_fx 참고)
 
 
 def F(m, key):
     """변신 중이면 변신한 값, 아니면 원래 값"""
     tf = m.get("tf")
-    return tf[key] if tf and key in tf else m[key]
+    v = tf[key] if tf and key in tf else m[key]
+    ov = (m.get("vol") or {}).get("ov")  # 물붓기·특성 바꾸기·파워셰어 같은 기술이 바꾼 값
+    if ov and key in ov:
+        v = dict(v, **ov[key]) if key == "stats" else ov[key]
+    return v
 
 
 def build_mon(raw, store):
@@ -434,7 +451,10 @@ def build_mon(raw, store):
     return m
 
 
-class Room:
+from . import move_fx as FX  # noqa: E402  (move_fx 가 위의 함수들을 쓴다)
+
+
+class Room(FX.MoveFx):
     def __init__(self, code="", size=3):
         self.code = code
         self.lock = threading.RLock()
@@ -643,6 +663,8 @@ class Room:
         for p in self.players:
             p["team"] = [p["roster"][i] for i in p["pick"]]
             p["active"] = 0
+            p["side"] = {}
+        self.field = {}
         self.phase = "loading"
         self.deadline = None
         self._load_and_start(self.gen)
@@ -737,7 +759,7 @@ class Room:
             return None
         if self.pending:
             return "switch" if seat in self.pending else "wait"
-        return "wait" if seat in self.choices else "move"
+        return "wait" if seat in self.choices or self.locked(seat) else "move"
 
     def action(self, pid, kind, idx):
         with self.lock:
@@ -752,6 +774,8 @@ class Room:
             if kind == "switch":
                 if not (0 <= idx < len(p["team"])) or idx == p["active"] or p["team"][idx]["hp"] <= 0:
                     raise ValueError("그 포켓몬은 내보낼 수 없어요.")
+                if need == "move" and self.trapped(seat):
+                    raise ValueError("묶여 있어서 교체할 수 없어요.")
             elif kind == "move" and need == "move":
                 moves = F(self.act(seat), "moves")
                 if idx == -1:
@@ -769,26 +793,41 @@ class Room:
                     self.turn += 1
             else:
                 self.choices[seat] = (kind, idx)
-                if len(self.choices) == 2:
-                    self._resolve()
+            self._run()
             self._arm()
             self.v += 1
 
     # -- 턴 진행 --
-    def _switch_in(self, seat, idx):
+    def _run(self):
+        """양쪽이 다 골랐으면 턴을 진행한다. 모으는 기술처럼 이어서 쓰는 쪽은 대신 채운다."""
+        for _ in range(8):
+            if self.phase != "battle" or self.pending:
+                return
+            for s in (0, 1):
+                if s not in self.choices and self.locked(s):
+                    self.choices[s] = ("move", 0)
+            if len(self.choices) < 2:
+                return
+            self._resolve()
+
+    def _switch_in(self, seat, idx, forced=False):
         p = self.players[seat]
         old = p["team"][p["active"]]
-        if old["hp"] > 0:
+        if old["hp"] > 0 and not forced:
             self.say("%s, 돌아와!" % self.nm(seat), fx={"k": "out", "s": seat})
+        passed = self.leaving(seat)
         fresh_volatile(old)
         p["active"] = idx
         fresh_volatile(p["team"][idx])
         p["team"][idx]["went"] = True
         self.say("%s 나왔다!" % josa(self.nm(seat), "이", "가"), fx={"k": "in", "s": seat})
+        self.arrive(seat, passed)
 
     def _speed(self, seat):
         m = self.act(seat)
         v = F(m, "stats")["spe"] * stage_mult(m["stages"]["spe"])
+        if self.side(seat).get("tailwind"):
+            v *= 2
         return v * (0.5 if m["status"] == "par" else 1)
 
     def _resolve(self):
@@ -802,11 +841,21 @@ class Room:
         def prio(s):
             idx = ch[s][1]
             moves = F(self.act(s), "moves")
-            p = move_data(moves[idx]["slug"])["prio"] if 0 <= idx < len(moves) else 0
-            return (-p, -self._speed(s), tie[s])
+            c = self.cont(s)
+            if c:
+                p = move_data(c["slug"])["prio"]
+            else:
+                p = move_data(moves[idx]["slug"])["prio"] if 0 <= idx < len(moves) else 0
+            spe = self._speed(s) * (-1 if self.fld().get("trickRoom") else 1)
+            return (-p, -spe, tie[s])
 
+        self._ch, self._moved = ch, set()
+        actives = [p["active"] for p in self.players]
         for s in sorted((s for s in ch if ch[s][0] == "move"), key=prio):
+            if self.players[s]["active"] != actives[s]:  # 날려버리기 등으로 이미 교체당했다
+                continue
             self._use_move(s, ch[s][1])
+            self._moved.add(s)
             self._log_faints()
 
         # 턴 끝: 상태이상 피해
@@ -829,6 +878,8 @@ class Room:
             m["flinch"] = False
             m["protect"] = False
         self._log_faints()
+        self.end_turn()
+        self._log_faints()
 
         alive = [any(m["hp"] > 0 for m in p["team"]) for p in self.players]
         if not all(alive):
@@ -837,6 +888,9 @@ class Room:
             self.say("무승부!" if self.winner == "draw" else "%s의 승리!" % self.players[self.winner]["name"], "head")
             return
         self.pending = {s for s in (0, 1) if self.act(s)["hp"] <= 0}
+        for s in (0, 1):  # 유턴·배턴터치처럼 스스로 교체하는 기술
+            if self.side(s).pop("leave", None) and self.act(s)["hp"] > 0 and self.bench(s):
+                self.pending.add(s)
         if not self.pending:
             self.turn += 1
 
@@ -848,8 +902,13 @@ class Room:
                 m["status"] = None
                 self.say("%s 쓰러졌다!" % josa(self.nm(s), "은", "는"), "faint", fx={"k": "faint", "s": s})
 
-    def _stage(self, seat, stat, change):
+    def _stage(self, seat, stat, change, by_foe=False):
         m = self.act(seat)
+        if by_foe and change < 0 and self.side(seat).get("mist"):
+            self.say("%s 흰안개에 보호받고 있다" % josa(self.nm(seat), "은", "는"))
+            return False
+        if F(m, "ability") == "simple":
+            change *= 2
         cur = m["stages"][stat]
         new = max(-6, min(6, cur + change))
         who = self.nm(seat)
@@ -866,10 +925,20 @@ class Room:
         )
         return True
 
-    def _ailment(self, seat, ail):
+    def _ailment(self, seat, ail, by_foe=True):
         m = self.act(seat)
         who = self.nm(seat)
         types = F(m, "types")
+        terrain = (self.fld().get("terrain") or {}).get("kind")
+        if by_foe and self.side(seat).get("safeguard"):
+            self.say("%s 신비의부적에 보호받고 있다" % josa(who, "은", "는"))
+            return False
+        if self.grounded(m) and (terrain == "misty" or (terrain == "electric" and ail == "sleep")):
+            self.say("%s 필드에 보호받고 있다" % josa(who, "은", "는"))
+            return False
+        if ail == "sleep" and F(m, "ability") in ("insomnia", "vital-spirit"):
+            self.say("%s 잠들지 않는다" % josa(who, "은", "는"))
+            return False
         if ail == "confusion":
             if m["conf"] > 0:
                 return False
@@ -903,14 +972,18 @@ class Room:
         cls = d["cls"]
         a_key, d_key = ("atk", "def") if cls == "physical" else ("spa", "spd")
         atk = F(u, "stats")[a_key] * stage_mult(u["stages"][a_key])
-        dfn = F(t, "stats")[d_key] * stage_mult(t["stages"][d_key])
-        crit = random.random() < [1 / 24, 1 / 8, 1 / 2, 1][min(3, d.get("crit") or 0)]
+        s_key = {"def": "spd", "spd": "def"}[d_key] if self.fld().get("wonderRoom") else d_key
+        dfn = F(t, "stats")[s_key] * stage_mult(t["stages"][d_key])
+        stage, force, block, mult, tside = self.damage_mods(u, t, d, d.get("crit") or 0)
+        crit = not block and (force or random.random() < [1 / 24, 1 / 8, 1 / 2, 1][min(3, stage)])
+        if mtype and not crit and tside.get("reflect" if cls == "physical" else "screen"):
+            mult *= 0.5
         dmg = ((2 * u["level"] / 5 + 2) * power * atk / max(1, dfn)) / 50 + 2
         if mtype and mtype in F(u, "types"):
             dmg *= 1.5
         if mtype and mtype in u.get("boost", ()):
             dmg *= BADGE_BOOST
-        dmg *= eff * (1.5 if crit else 1) * random.uniform(0.85, 1.0)
+        dmg *= eff * mult * (1.5 if crit else 1) * random.uniform(0.85, 1.0)
         if u["status"] == "brn" and cls == "physical":
             dmg *= 0.5
         return max(1, int(dmg)), crit
@@ -931,37 +1004,44 @@ class Room:
             fx={"k": "endure", "s": seat},
         )
 
-    def _use_move(self, seat, idx):
-        u, t = self.act(seat), self.act(1 - seat)
-        if u["hp"] <= 0:
-            return
-        who, foe = self.nm(seat), self.nm(1 - seat)
+    def _can_act(self, seat, slug):
+        """행동 전 확인 (반동, 풀죽음, 잠듦, 얼음, 마비, 헤롱헤롱, 혼란). 못 움직이면 False"""
+        u = self.act(seat)
+        who = self.nm(seat)
         whoT = josa(who, "은", "는")
-        # 행동 전 확인
+        v = self.vol(u)
         if u["recharge"]:
             u["recharge"] = False
             self.say("%s 반동으로 움직일 수 없다" % whoT)
-            return
+            return False
         if u["flinch"]:
             self.say("%s 풀이 죽어 기술을 쓸 수 없다" % whoT)
-            return
+            return False
         if u["status"] == "slp":
             u["stTurns"] -= 1
             if u["stTurns"] > 0:
-                self.say("%s 쿨쿨 잠들어 있다" % whoT, fx={"k": "status", "s": seat, "c": "slp"})
-                return
-            u["status"] = None
-            self.say("%s 눈을 떴다" % whoT)
+                if slug in ("sleep-talk", "snore"):
+                    self.say("%s 잠든 채로 움직였다" % whoT)
+                else:
+                    self.say("%s 쿨쿨 잠들어 있다" % whoT, fx={"k": "status", "s": seat, "c": "slp"})
+                    return False
+            else:
+                u["status"] = None
+                self.say("%s 눈을 떴다" % whoT)
         if u["status"] == "frz":
             if random.random() < 0.2:
                 u["status"] = None
                 self.say("%s의 얼음이 녹았다" % who)
             else:
                 self.say("%s 얼어서 움직일 수 없다" % whoT, fx={"k": "status", "s": seat, "c": "frz"})
-                return
+                return False
         if u["status"] == "par" and random.random() < 0.25:
             self.say("%s 몸이 저려서 움직일 수 없다" % whoT, fx={"k": "status", "s": seat, "c": "par"})
-            return
+            return False
+        if v.get("attract") is not None:
+            if random.random() < 0.5:
+                self.say("%s 헤롱헤롱해서 기술을 쓸 수 없었다" % whoT)
+                return False
         if u["conf"] > 0:
             u["conf"] -= 1
             if u["conf"] == 0:
@@ -974,23 +1054,98 @@ class Room:
                     self.say("영문도 모른 채 자신을 공격했다", fx={"k": "hit", "s": seat, "t": "normal", "eff": 1})
                     if endured:
                         self._say_endure(seat)
-                    return
+                    return False
+        return True
+
+    def _use_move(self, seat, idx):
+        u = self.act(seat)
+        if u["hp"] <= 0:
+            return
+        v = self.vol(u)
+        moves = F(u, "moves")
+        c = self.cont(seat)  # 모으던 기술·난동·참기는 고른 것과 상관없이 이어서 쓴다
+        if c:
+            want = c["slug"]
+        else:
+            enc = v.get("encore")
+            if enc and idx >= 0:
+                j = next((i for i, m in enumerate(moves) if m["slug"] == enc["slug"] and m["pp"] > 0), None)
+                if j is None:
+                    v.pop("encore")
+                else:
+                    idx = j
+            want = moves[idx]["slug"] if 0 <= idx < len(moves) else "struggle"
+        v.pop("dbond", None)
+        v.pop("grudge", None)
+        if not self._can_act(seat, want):
+            self.interrupt(u)
+            return
 
         # 기술 고르기
-        if idx == -1:
+        if c:
+            mv = {"slug": c["slug"], "name": c["name"]}
+            d = move_data(c["slug"])
+        elif idx == -1 or not (0 <= idx < len(moves)):
             mv = {"slug": "struggle", "name": "발버둥"}
             d = dict(FALLBACK, power=50, acc=None, type=None, fallback=False)
         else:
-            mv = F(u, "moves")[idx]
+            mv = moves[idx]
+            if not self.may_use(seat, mv, move_data(mv["slug"])):
+                return
             mv["pp"] = max(0, mv["pp"] - 1)
             d = move_data(mv["slug"])
+        self._landed = False
+        self._exec(seat, mv, d, idx)
         slug = mv["slug"]
+        if slug in FX.RAMPAGE:  # 역린 등: 2~3턴 계속 쓰고 끝나면 혼란
+            r = v.get("rampage")
+            if not self._landed:
+                v.pop("rampage", None)
+            elif r is None:
+                v["rampage"] = {"slug": slug, "name": mv["name"], "n": random.randint(1, 2)}
+            else:
+                r["n"] -= 1
+                if r["n"] <= 0:
+                    v.pop("rampage")
+                    if u["hp"] > 0:
+                        self.say("%s 난동을 부리다 지쳤다" % josa(self.nm(seat), "은", "는"))
+                        self._ailment(seat, "confusion", by_foe=False)
+        v["last"] = slug
+        if slug not in FX.NO_CALL:
+            self.lastAny = slug
+
+    def _exec(self, seat, mv, d, idx=-1, mult=1.0):
+        """기술 하나를 실제로 쓴다. 손가락흔들기처럼 다른 기술을 불러 쓸 때도 여기로 온다."""
+        u, t = self.act(seat), self.act(1 - seat)
+        uv, tv = self.vol(u), self.vol(t)
+        who, foe = self.nm(seat), self.nm(1 - seat)
+        whoT = josa(who, "은", "는")
+        slug = mv["slug"]
+        if uv.get("electrify") or (self.fld().get("ion") and d["type"] == "normal"):
+            d = dict(d, type="electric")
+        if uv.get("powder") and d["type"] == "fire":
+            uv.pop("powder")
+            self.say("%s의 %s!" % (who, mv["name"]), "move")
+            u["hp"] = max(0, u["hp"] - max(1, u["stats"]["hp"] // 4))
+            self.say("분진이 불꽃에 터졌다", fx={"k": "recoil", "s": seat})
+            return
+        if slug == "snore" and u["status"] != "slp":
+            self.say("%s의 %s!" % (who, mv["name"]), "move")
+            self.say("그러나 실패했다")
+            return
+        if slug in FX.CHARGE:
+            if uv.get("charge"):
+                uv.pop("charge")
+                uv.pop("invuln", None)
+            else:
+                self.start_charge(seat, mv, slug)
+                return
         fx = {
             "k": "move",
             "s": seat,
             "t": d["type"] or "normal",
             "c": d["cls"],
-            "self": d["target"] in SELF_TARGETS or slug in ("protect", "rest"),
+            "self": d["target"] in SELF_TARGETS or slug in FX.PROTECT or slug == "rest",
         }
         cine = u.get("cine") or {}
         if slug in cine and not u["tf"] and slug not in u.setdefault("cineUsed", []):
@@ -1005,13 +1160,14 @@ class Room:
                 "move": mv["name"],
             }
         self.say("%s의 %s!" % (who, mv["name"]), "move", fx=fx)
-        if slug != "protect":
+        if slug not in FX.PROTECT and slug not in ("endure", "quick-guard"):
             u["protectCount"] = 0
 
         # 따로 처리하는 기술
-        if slug == "protect":
+        if slug in FX.PROTECT:
             if random.random() < 0.5 ** u["protectCount"]:
                 u["protect"] = True
+                uv["protKind"] = slug
                 u["protectCount"] += 1
                 self.say("%s 방어 태세에 들어갔다" % whoT, fx={"k": "protect", "s": seat})
             else:
@@ -1019,7 +1175,7 @@ class Room:
                 self.say("그러나 실패했다")
             return
         if slug == "rest":
-            if u["hp"] >= u["stats"]["hp"]:
+            if u["hp"] >= u["stats"]["hp"] or F(u, "ability") in ("insomnia", "vital-spirit"):
                 self.say("그러나 실패했다")
                 return
             u["hp"] = u["stats"]["hp"]
@@ -1031,72 +1187,137 @@ class Room:
                 self.say("그러나 실패했다")
                 return
             u["tf"] = {
-                "types": list(t["types"]),
-                "stats": dict(t["stats"], hp=u["stats"]["hp"]),
-                "moves": [{"slug": m["slug"], "name": m["name"], "pp": 5, "maxpp": 5} for m in t["moves"]],
+                "types": list(F(t, "types")),
+                "stats": dict(F(t, "stats"), hp=u["stats"]["hp"]),
+                "moves": [{"slug": m["slug"], "name": m["name"], "pp": 5, "maxpp": 5} for m in F(t, "moves")],
                 "front": t["front"],
                 "back": t["back"],
-                "ability": t["ability"],
-                "abilityName": t["abilityName"],
+                "ability": F(t, "ability"),
+                "abilityName": F(t, "abilityName"),
                 "look": t["name"],
             }
             u["stages"] = dict(t["stages"])
             self.say("%s %s 변신했다" % (whoT, josa(t["name"], "으로", "로")), fx={"k": "transform", "s": seat})
             return
+        if slug == "bide":  # 참기: 2턴 동안 받은 데미지를 두 배로 돌려준다
+            b = uv.get("bide")
+            if not b:
+                uv["bide"] = {"slug": slug, "name": mv["name"], "n": 2, "dmg": 0}
+                self.say("%s 참기 시작했다" % whoT)
+                return
+            b["n"] -= 1
+            if b["n"] > 0:
+                self.say("%s 참고 있다" % whoT)
+                return
+            uv.pop("bide")
+            if not b["dmg"] or t["hp"] <= 0:
+                self.say("그러나 실패했다")
+                return
+            self.hit(seat, 2 * b["dmg"], d, slug)
+            self.say("%s 참았던 힘을 풀어냈다" % whoT, "dmg", fx={"k": "hit", "s": 1 - seat, "t": "normal", "eff": 1})
+            self._landed = True
+            return
 
-        self_target = d["target"] in SELF_TARGETS
         status_move = d["cls"] == "status"
+        if status_move:
+            seat2 = self.mirror_status(seat, d)  # 매직코트로 튕겨 내거나 가로채기에 뺏기면 상대 자리에서 쓴다
+            if seat2 != seat:
+                return self._status(seat2, mv, d, -1)
+        self_target = d["target"] in SELF_TARGETS
+        field_move = d["target"] in ("entire-field", "opponents-field", "all-pokemon", "users-field")
         mtype = d["type"]
 
-        if not self_target:
+        if not self_target and not field_move:
             if t["hp"] <= 0:
                 self.say("그러나 상대가 없다")
                 return
-            if t["protect"]:
-                self.say("%s 공격으로부터 몸을 지켰다" % josa(foe, "은", "는"), fx={"k": "protect", "s": 1 - seat})
+            if self.blocked_by_guard(seat, slug, d):
+                self.interrupt(u)
+                return
+            if slug in ("sucker-punch", "thunderclap") and not self.foe_will_attack(seat):
+                self.say("그러나 실패했다")
+                return
+            if status_move and tv.get("sub") and slug not in FX.SOUND:
+                self.say("그러나 실패했다")
                 return
             ohko = d["cat"] == "ohko"
-            if ohko:
+            hide = tv.get("invuln")
+            sure = uv.pop("lockOn", None) or (tv.get("tele") and not ohko)
+            if hide and not sure and slug not in FX.HITS_HIDDEN.get(hide, {}):
+                hit = False
+            elif ohko:
                 hit = u["level"] >= t["level"] and random.random() * 100 < 30 + u["level"] - t["level"]
-            elif d["acc"] is None:
+            elif d["acc"] is None or sure:
                 hit = True
             else:
-                hit = random.random() * 100 < d["acc"] * acc_mult(u["stages"]["acc"] - t["stages"]["eva"])
+                eva = t["stages"]["eva"] if not tv.get("ident") else min(0, t["stages"]["eva"])
+                acc = d["acc"] * acc_mult(u["stages"]["acc"] - eva) * (5 / 3 if self.fld().get("gravity") else 1)
+                hit = random.random() * 100 < acc
             if not hit:
                 self.say("그러나 %s에게는 맞지 않았다" % foe, fx={"k": "miss", "s": 1 - seat})
+                self.interrupt(u)
                 return
 
-        if not status_move:
-            eff = type_eff(mtype, F(t, "types")) if mtype else 1.0
-            if mtype == "ground" and F(t, "ability") == "levitate" and F(u, "ability") != "mold-breaker":
-                eff = 0
-            if eff == 0:
-                self.say("%s에게는 효과가 없는 것 같다" % foe)
+        if status_move:
+            return self._status(seat, mv, d, idx)
+
+        if slug in FX.NO_ITEM:
+            self.say("이 게임에는 도구가 없어서 실패했다")
+            return
+        eff = self.eff_of(u, t, mtype) if mtype else 1.0
+        if eff == 0:
+            self.say("%s에게는 효과가 없는 것 같다" % foe)
+            return
+        if slug in ("future-sight", "doom-desire"):
+            fs = self.side(1 - seat)
+            if fs.get("future"):
+                self.say("그러나 실패했다")
                 return
-            before = t["hp"]
-            hits, any_crit, endured = 1, False, False
-            if d["cat"] == "ohko":
-                endured = self._hurt(t, t["hp"])
-            elif slug == "psywave":
-                endured = self._hurt(t, max(1, u["level"] * random.randint(50, 150) // 100))
-            elif slug in FIXED_DAMAGE:
-                endured = self._hurt(t, FIXED_DAMAGE[slug](u, t))
-                if slug == "final-gambit":
-                    u["hp"] = 0
-            else:
-                my_spe = F(u, "stats")["spe"] * stage_mult(u["stages"]["spe"])
-                foe_spe = F(t, "stats")["spe"] * stage_mult(t["stages"]["spe"])
-                power = variable_power(slug, u, t, my_spe, foe_spe) or d["power"] or 60
-                n = random.randint(d["minHits"], d["maxHits"]) if d.get("minHits") and d.get("maxHits") else 1
-                hits = 0
-                for _ in range(n):
-                    dmg, crit = self._damage(u, t, d, power, mtype, eff)
-                    any_crit = any_crit or crit
-                    endured = self._hurt(t, dmg) or endured
-                    hits += 1
-                    if t["hp"] <= 0:
-                        break
-            dealt = before - t["hp"]
+            fs["future"] = {"n": 3, "seat": seat, "mon": self.players[seat]["active"], "slug": slug, "name": mv["name"]}
+            self.say("%s 미래를 내다봤다 (2턴 뒤에 공격)" % whoT)
+            return
+        if slug == "present" and random.random() < 0.2:
+            t["hp"] = min(t["stats"]["hp"], t["hp"] + t["stats"]["hp"] // 4)
+            self.say("%s 체력을 회복했다" % josa(foe, "은", "는"), fx={"k": "heal", "s": 1 - seat})
+            return
+        if slug in FX.SCREEN_BREAK:
+            fs = self.side(1 - seat)
+            if fs.pop("reflect", None) or fs.pop("screen", None):
+                self.say("벽이 깨졌다")
+        before = t["hp"]
+        hits, any_crit, endured = 1, False, False
+        fixed = self.fixed_damage(seat, slug)
+        if fixed is False or (slug == "spit-up" and not uv.get("stock")):
+            self.say("그러나 실패했다")
+            return
+        if d["cat"] == "ohko":
+            endured = self.hit(seat, t["hp"], d, slug)
+        elif fixed is not None:
+            endured = self.hit(seat, fixed, d, slug)
+        elif slug == "psywave":
+            endured = self.hit(seat, max(1, u["level"] * random.randint(50, 150) // 100), d, slug)
+        elif slug in FIXED_DAMAGE:
+            endured = self.hit(seat, FIXED_DAMAGE[slug](u, t), d, slug)
+            if slug == "final-gambit":
+                u["hp"] = 0
+        else:
+            power = max(1, int(self.power_of(seat, mv, d, eff) * mult))
+            n = random.randint(d["minHits"], d["maxHits"]) if d.get("minHits") and d.get("maxHits") else 1
+            if slug == "beat-up":
+                n = sum(1 for m in self.players[seat]["team"] if m["hp"] > 0 and not m["status"])
+            hits = 0
+            for _ in range(max(1, n)):
+                dmg, crit = self._damage(u, t, d, power, mtype, eff)
+                any_crit = any_crit or crit
+                endured = self.hit(seat, dmg, d, slug) or endured
+                hits += 1
+                if t["hp"] <= 0:
+                    break
+        if slug == "spit-up":
+            uv.pop("stock", None)
+        dealt = before - t["hp"]
+        self._landed = True
+        if dealt:
             self.say(
                 "%s의 체력 -%d%%" % (foe, math.ceil(dealt * 100 / t["stats"]["hp"])),
                 "dmg",
@@ -1109,52 +1330,63 @@ class Room:
                     "ohko": d["cat"] == "ohko",
                 },
             )
-            if d["cat"] == "ohko":
-                self.say("일격필살!", "eff")
-            if any_crit:
-                self.say("급소에 맞았다!", "eff")
-            if eff > 1:
-                self.say("효과가 굉장했다!", "eff")
-            elif eff < 1:
-                self.say("효과가 별로인 듯하다", "eff")
-            if hits > 1:
-                self.say("%d번 맞았다" % hits)
-            if endured and t["hp"] > 0:
-                self._say_endure(1 - seat)
+        if d["cat"] == "ohko":
+            self.say("일격필살!", "eff")
+        if any_crit:
+            self.say("급소에 맞았다!", "eff")
+        if eff > 1:
+            self.say("효과가 굉장했다!", "eff")
+        elif eff < 1:
+            self.say("효과가 별로인 듯하다", "eff")
+        if hits > 1:
+            self.say("%d번 맞았다" % hits)
+        if endured and t["hp"] > 0:
+            self._say_endure(1 - seat)
+        if tv.pop("endureHit", None):
+            self.say("%s 공격을 버텼다" % josa(foe, "은", "는"))
 
-            if slug == "struggle":
-                u["hp"] = max(0, u["hp"] - max(1, u["stats"]["hp"] // 4))
-                self.say("%s 반동 데미지를 입었다" % whoT, fx={"k": "recoil", "s": seat})
-            elif d["drain"] > 0 and dealt:
-                u["hp"] = min(u["stats"]["hp"], u["hp"] + max(1, dealt * d["drain"] // 100))
-                self.say("%s 체력을 흡수했다" % whoT, fx={"k": "heal", "s": seat})
-            elif d["drain"] < 0 and dealt:
-                u["hp"] = max(0, u["hp"] - max(1, dealt * -d["drain"] // 100))
-                self.say("%s 반동 데미지를 입었다" % whoT, fx={"k": "recoil", "s": seat})
+        heal_ok = not uv.get("healBlock")
+        if slug == "struggle":
+            u["hp"] = max(0, u["hp"] - max(1, u["stats"]["hp"] // 4))
+            self.say("%s 반동 데미지를 입었다" % whoT, fx={"k": "recoil", "s": seat})
+        elif d["drain"] > 0 and dealt and heal_ok:
+            u["hp"] = min(u["stats"]["hp"], u["hp"] + max(1, dealt * d["drain"] // 100))
+            self.say("%s 체력을 흡수했다" % whoT, fx={"k": "heal", "s": seat})
+        elif d["drain"] < 0 and dealt:
+            u["hp"] = max(0, u["hp"] - max(1, dealt * -d["drain"] // 100))
+            self.say("%s 반동 데미지를 입었다" % whoT, fx={"k": "recoil", "s": seat})
 
-            # 추가 효과
-            if d["sc"] and random.random() * 100 < (d["scChance"] or 100):
-                to = seat if d["cat"] == "damage-raise" else 1 - seat
-                if self.act(to)["hp"] > 0:
-                    for st, chg in d["sc"]:
-                        self._stage(to, st, chg)
-            if t["hp"] > 0:
-                if d["ail"] not in ("none", "unknown") and random.random() * 100 < (d["ailChance"] or 100):
-                    self._ailment(1 - seat, d["ail"])
-                if d["flinch"] and random.random() * 100 < d["flinch"]:
-                    t["flinch"] = True
-            if slug in RECHARGE_MOVES and u["hp"] > 0:
-                u["recharge"] = True
+        # 추가 효과
+        if d["sc"] and random.random() * 100 < (d["scChance"] or 100):
+            to = seat if d["cat"] == "damage-raise" else 1 - seat
+            if self.act(to)["hp"] > 0:
+                for st, chg in d["sc"]:
+                    self._stage(to, st, chg, by_foe=to != seat)
+        if t["hp"] > 0 and dealt:
+            if d["ail"] in FX_AILMENTS and random.random() * 100 < (d["ailChance"] or 100):
+                self._ailment(1 - seat, d["ail"])
+            if d["flinch"] and random.random() * 100 < d["flinch"]:
+                t["flinch"] = True
+        self.after_damage(seat, mv, d, idx, dealt)
+        if slug in RECHARGE_MOVES and u["hp"] > 0:
+            u["recharge"] = True
+
+    def _status(self, seat, mv, d, idx):
+        """변화 기술. 따로 처리하는 기술(move_fx)이 먼저, 나머지는 능력치·상태이상·회복"""
+        t = self.act(1 - seat)
+        slug = mv["slug"]
+        foe = self.nm(1 - seat)
+        self._landed = True
+        if self.status_special(seat, mv, d, idx):
             return
-
-        # 변화 기술
-        done = False
+        done = slug in ("stockpile", "tidy-up", "take-heart", "lunar-blessing", "refresh")
+        self_target = d["target"] in SELF_TARGETS
         to = seat if self_target else 1 - seat
         if not self_target and slug == "thunder-wave" and type_eff("electric", F(t, "types")) == 0:
             self.say("%s에게는 효과가 없는 것 같다" % foe)
             return
         for st, chg in d["sc"]:
-            self._stage(to, st, chg)
+            self._stage(to, st, chg, by_foe=to != seat)
             done = True
         if d["ail"] not in ("none", "unknown") and not self_target:
             ail = "tox" if slug == "toxic" else d["ail"]
@@ -1164,11 +1396,22 @@ class Room:
                 done = True
         if d["heal"] > 0:
             m = self.act(to)
-            if m["hp"] >= m["stats"]["hp"]:
+            if self.vol(m).get("healBlock"):
+                self.say("그러나 회복할 수 없다")
+            elif m["hp"] >= m["stats"]["hp"]:
                 self.say("그러나 체력이 가득 차 있다")
             else:
                 m["hp"] = min(m["stats"]["hp"], m["hp"] + max(1, m["stats"]["hp"] * d["heal"] // 100))
                 self.say("%s 체력을 회복했다" % josa(self.nm(to), "은", "는"), fx={"k": "heal", "s": to})
+            done = True
+        if slug == "defog":
+            for s in (0, 1):
+                sd = self.side(s)
+                for k in ("rock", "spikes", "tspikes", "web") + (
+                    ("reflect", "screen", "safeguard", "mist") if s != seat else ()
+                ):
+                    sd.pop(k, None)
+            self.say("주변의 장애물을 날려 버렸다")
             done = True
         if not done:
             self.say("그러나 아무 일도 일어나지 않았다 (이 기술의 효과는 아직 구현되지 않았어요)")
@@ -1317,6 +1560,9 @@ class Room:
             new = new[-60:] if since < 0 else new[-200:]
             out["log"] = [dict(e, snap=mine_only(e["snap"])) for e in new]
             out["snap"] = mine_only(self.snap())
+            if self.phase == "battle":
+                out["trapped"] = self.trapped(seat)  # 묶여서 교체할 수 없다
+                out["locked"] = self.locked(seat)  # 모으는 기술 등으로 이번 턴은 고르지 않는다
             if self.winner is not None:
                 out["winner"] = "draw" if self.winner == "draw" else ("you" if self.winner == seat else "opp")
             me = self.players[seat]
