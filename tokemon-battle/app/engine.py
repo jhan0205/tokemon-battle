@@ -184,6 +184,7 @@ def move_pool(pid, level, current):
     return out
 
 
+POOL_KEYS = ("type", "cls", "power", "acc", "pp", "prio", "minHits", "maxHits", "drain")
 MOVES_LOCK = threading.Lock()
 FALLBACK = {
     "type": "normal",
@@ -1158,9 +1159,8 @@ class Room:
                     }
                     for mv in m["moves"]
                 ],
-                pool=[
-                    dict(mv, **{k: move_data(mv["slug"])[k] for k in ("type", "cls", "power", "acc")})
-                    for mv in m.get("pool") or []
+                pool=[  # 기술 고르기 화면: PP·상성 표시와 추천 기술 자동 선택에 쓰는 값까지
+                    dict(mv, **{k: move_data(mv["slug"]).get(k) for k in POOL_KEYS}) for mv in m.get("pool") or []
                 ],
             )
 
