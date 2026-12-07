@@ -8,13 +8,13 @@
 :root{
   --paper:#eef1e6; --panel:#fbfcf7; --ink:#1d2a24; --soft:#5d6b62; --line:#1d2a24;
   --field:#cfe0c3; --field2:#b9d0ae; --hp:#2f9a5b; --hp-mid:#d49a12; --hp-low:#c7432e;
-  --accent:#27567a; --accent-ink:#ffffff; --hair:#c9d1c2;
+  --accent:#27567a; --accent-ink:#ffffff; --hair:#c9d1c2; --selected:#e5d797;
 }
 @media (prefers-color-scheme: dark){
   :root{ color-scheme:dark;
     --paper:#131a16; --panel:#1b2520; --ink:#e4ecdf; --soft:#9aaa9f; --line:#e4ecdf;
     --field:#243a2f; --field2:#1d3027; --hp:#4fc27f; --hp-mid:#e3b341; --hp-low:#ef6b55;
-    --accent:#8fc3ea; --accent-ink:#10202c; --hair:#34423a;
+    --accent:#8fc3ea; --accent-ink:#10202c; --hair:#34423a; --selected:#403b26;
   }
 }
 *{box-sizing:border-box}
@@ -27,7 +27,8 @@ h2{font-size:17px;margin:0 0 8px;font-weight:700}
 p{margin:0 0 10px}
 .sub{color:var(--soft);max-width:60ch}
 .selection-warning{margin:0;color:var(--hp-low)}
-.move-dot{color:var(--move-type,inherit)}
+.move-dot{width:.6em;height:.6em;fill:currentColor;color:var(--move-type,inherit)}
+.tournament-warning{color:var(--accent);font-weight:700}
 .ev-results{color:var(--ink)}
 .favorite-icon{width:1em;height:1em;vertical-align:-.1em;fill:none;stroke:currentColor;stroke-width:1.8}
 .on>.favorite-icon{fill:currentColor}
@@ -42,7 +43,7 @@ input{border:2px solid var(--line);background:var(--panel);border-radius:10px;pa
 .namerow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .card{position:relative;border:2px solid var(--hair);background:var(--panel);border-radius:12px;padding:10px;text-align:left;font-weight:400;display:block;width:100%}
-.card.on{border-color:var(--line);box-shadow:4px 4px 0 var(--line)}
+.card.on{background:var(--selected);border-color:var(--line);box-shadow:4px 4px 0 var(--line)}
 .card .ord{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:50%;background:var(--ink);color:var(--paper);
   display:grid;place-items:center;font-size:13px;font-weight:800}
 .card img{height:64px;display:block;margin:2px auto 6px;image-rendering:pixelated}
@@ -66,7 +67,7 @@ input{border:2px solid var(--line);background:var(--panel);border-radius:10px;pa
 .bn.pickme{border-color:var(--hp-low);border-width:3px}
 .seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .seg button{padding:7px 14px}
-.seg button.on{background:var(--ink);color:var(--paper)}
+.seg button.on{background:var(--selected);color:var(--ink)}
 .foot{margin-top:28px}
 .foot button{font-size:13px;padding:6px 10px;border-width:1.5px;font-weight:600}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -85,11 +86,11 @@ input{border:2px solid var(--line);background:var(--panel);border-radius:10px;pa
 .pickhead button{font-size:13px;padding:6px 12px}
 .slots{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-bottom:8px}
 .slot0{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:112px;padding:8px 4px;border:2px solid var(--line);border-radius:12px;background:var(--panel);font-weight:400;text-align:center}
-.slot0 > b{position:absolute;top:6px;left:6px;width:20px;height:20px;border-radius:50%;background:var(--ink);color:var(--paper);display:grid;place-items:center;font-size:11px}
+.slot0 > b{position:absolute;top:6px;left:6px;width:20px;height:20px;border-radius:50%;background:var(--ink);color:var(--paper);display:grid;place-items:center;font-size:12px}
 .slot0 img{height:56px;image-rendering:pixelated}
 .slot0 .nm{font-weight:700;font-size:13px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .slot0 .lv{color:var(--soft);font-size:12px}
-.slot0 .x{font-size:11px;color:var(--soft)}
+.slot0 .x{font-size:12px;color:var(--soft)}
 button.slot0:hover .x{color:var(--hp);font-weight:700}
 .slot0.empty{border-style:dashed;border-color:var(--hair);color:var(--soft);justify-content:center}
 .slot0.empty > b{background:var(--hair)}
@@ -144,7 +145,7 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 @media (prefers-reduced-motion:reduce){.ticker .track{animation:none;overflow-x:auto}.ticker.new{animation:none}}
 .tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin:18px 0 4px;flex-wrap:wrap}
 .tabs button{border:2px solid transparent;border-bottom:none;border-radius:10px 10px 0 0;background:none;padding:9px 16px;font-weight:700;color:var(--soft);margin-bottom:-2px}
-.tabs button[aria-selected="true"]{border-color:var(--line);background:var(--panel);color:var(--ink)}
+.tabs button[aria-selected="true"]{border-color:var(--line);background:var(--selected);color:var(--ink)}
 .tabs button .cnt{font-size:12px;font-weight:600;margin-left:4px;color:var(--soft)}
 .strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:2px solid var(--hair);border-radius:12px;padding:8px 12px;background:var(--panel)}
 .strip .mons{display:flex;gap:4px;flex-wrap:wrap}
@@ -168,7 +169,7 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .tools input{min-width:0;width:150px}
 .fchips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .fchip{border:1.5px solid var(--hair);background:var(--panel);border-radius:99px;padding:4px 11px;font-size:13px;font-weight:600}
-.fchip.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.fchip.on{background:var(--selected);color:var(--ink);border-color:var(--ink)}
 .fchip small{opacity:.7;margin-left:3px}
 .card .star{position:absolute;top:6px;left:8px;font-size:18px;line-height:1;cursor:pointer;color:var(--soft);padding:2px}
 .card .star.on{color:#e3a400}
@@ -186,7 +187,7 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .pv .c{position:relative;border:2px solid var(--hair);border-radius:12px;padding:8px;background:var(--panel);text-align:left;font-weight:400;width:100%}
 .pv .c img{height:56px;display:block;margin:0 auto 4px;image-rendering:pixelated}
 .pv .c .nm{font-weight:700}
-.pv .c.on{border-color:var(--line);box-shadow:4px 4px 0 var(--line)}
+.pv .c.on{background:var(--selected);border-color:var(--line);box-shadow:4px 4px 0 var(--line)}
 .pv .c .ord{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:var(--ink);color:var(--paper);display:grid;place-items:center;font-size:12px;font-weight:800}
 .pv .c .mvs{font-size:12px;color:var(--soft);margin-top:4px;line-height:1.5}
 .pv .c .mu{font-size:12px;margin-top:4px;font-weight:700}
@@ -205,7 +206,7 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .mvpick .ls .r1{display:flex;justify-content:space-between;gap:6px}
 .mvpick .ls .mi{font-size:11px;color:var(--soft);font-weight:400;line-height:1.35}
 .mvpick .ls .mi b{font-weight:700}
-.mvpick .ls button.on{border-color:var(--line);box-shadow:2px 2px 0 var(--line);font-weight:800}
+.mvpick .ls button.on{background:var(--selected);border-color:var(--line);box-shadow:2px 2px 0 var(--line);font-weight:800}
 .mvpick .ls small{color:var(--soft);white-space:nowrap}
 .selbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
 .card.focus{outline:3px dashed var(--accent);outline-offset:2px}
@@ -279,7 +280,7 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .cupmon b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cupmon .mvs{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
 .cupmon .mvs button{font-size:12px;padding:3px 8px;border-width:1.5px}
-.cupmon .mvs button.on{background:var(--ink);color:var(--paper)}
+.cupmon .mvs button.on{background:var(--selected);color:var(--ink)}
 .cupact{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .cupdone{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .cupdone img{width:64px;height:64px;object-fit:contain}
@@ -289,7 +290,7 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .cine .dim{position:absolute;inset:0;background:rgba(8,6,18,.82)}
 .cine .lb{position:absolute;left:0;right:0;height:13vh;background:#000}
 .cine .lb.t{top:0}.cine .lb.b{bottom:0}
-.cine .band{position:absolute;left:-20%;right:-20%;top:50%;height:min(46vh,340px);transform:translateY(-50%) skewY(-8deg)}
+.cine .band{background:var(--band-background);position:absolute;left:-20%;right:-20%;top:50%;height:min(46vh,340px);transform:translateY(-50%) skewY(-8deg)}
 .cine .rays{position:absolute;left:50%;top:50%;width:160vmax;height:160vmax;margin:-80vmax 0 0 -80vmax;opacity:.35}
 .cine .art{position:absolute;top:50%;width:min(58vh,440px);height:min(58vh,440px);margin-top:calc(min(58vh,440px) / -2);object-fit:contain;filter:drop-shadow(0 0 22px rgba(255,255,255,.55))}
 .cine .art.l{left:4vw}.cine .art.r{right:4vw}
@@ -676,7 +677,7 @@ function tourBannerHTML(){
     <button class="primary" data-tourgo="${esc(m.code)}">경기 들어가기</button></div>`;
 }
 const banHTML = () => (tourData && tourData.banned || []).length
-  ? `<p class="sub" style="color:var(--accent);font-weight:700">지난 대회 우승에 쓴 ${tourData.banned.map(esc).join(', ')}은(는) 이번 대회에 데려갈 수 없어요. 데려갈 포켓몬에서 빼 두세요.</p>` : '';
+  ? `<p class="sub tournament-warning">지난 대회 우승에 쓴 ${tourData.banned.map(esc).join(', ')}은(는) 이번 대회에 데려갈 수 없어요. 데려갈 포켓몬에서 빼 두세요.</p>` : '';
 function tourHTML(){
   if(!tourData) return `<div class="block"><p class="sub">불러오는 중…</p></div>`;
   const t = tourData.tour, live = t && t.phase !== 'done';
@@ -1103,7 +1104,7 @@ function mvRowHTML(mv, on, attr){
   const info = mv.cls === 'status' ? '변화 기술 · 상성 상관없음' : good.length ? `효과 굉장: <b>${good.map(tn).join('·')}</b>` : '효과가 굉장한 타입 없음';
   return `<button ${attr}="${esc(mv.slug)}" class="${on ? 'on' : ''}" aria-pressed="${on}"
     title="${esc(tn(mv.type))} · ${CLS[mv.cls] || ''}${mv.power ? ' · 위력 ' + mv.power : ''}${mv.acc ? ' · 명중 ' + mv.acc : ''}">
-    <span class="r1"><span><span style="color:${(TYPE[mv.type] || [])[1] || 'inherit'}">●</span> ${esc(mv.name)}</span>
+    <span class="r1"><span><svg class="move-dot" style="--move-type:${(TYPE[mv.type] || [])[1] || 'inherit'}" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5"/></svg> ${esc(mv.name)}</span>
       <small>${mv.power ? '위력 ' + mv.power : CLS[mv.cls] || ''} · ${mv.lv ? 'Lv.' + mv.lv : '지금'}</small></span>
     <span class="mi">${esc(tn(mv.type))} ${CLS[mv.cls] || ''} · PP ${mv.pp || '-'} · ${mv.acc ? '명중 ' + mv.acc : '반드시 명중'}</span>
     <span class="mi">${info}</span></button>`;
@@ -1840,7 +1841,7 @@ function renderSelect(){
       ${ord >= 0 ? `<span class="ord">${ord + 1}</span>` : ''}${u ? `<img src="${esc(u)}" data-alt="${esc(ua)}" alt="">` : ''}
       <div class="nm">${esc(m.name)}</div><div class="sub" style="margin:0;font-size:12px">Lv.${m.level}${m.abilityName ? ' · ' + esc(m.abilityName) : ''}</div>
       <div class="chips">${m.types.map(chip).join('')}</div>
-      ${m.moves ? `<div class="mvs">${(opts.moves || m.moves).map(mv => `<span class="move-dot" style="--move-type:${(TYPE[mv.type] || [])[1] || 'inherit'}">●</span> ${esc(mv.name)}`).join('<br>')}</div>` : ''}
+      ${m.moves ? `<div class="mvs">${(opts.moves || m.moves).map(mv => `<svg class="move-dot" style="--move-type:${(TYPE[mv.type] || [])[1] || 'inherit'}" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5"/></svg> ${esc(mv.name)}`).join('<br>')}</div>` : ''}
       ${mu ? `<div class="mu"><span class="g" title="내 기술로 효과가 굉장한 상대 수">공격 유리 ${mu.atk}</span> · <span class="b" title="상대 타입으로 나를 효과가 굉장하게 칠 수 있는 상대 수">약점 노출 ${mu.def}</span></div>` : ''}
     </${opts.click ? 'button' : 'div'}>`;
   };
@@ -2369,7 +2370,7 @@ async function cinematic(c, type, left){
   const rays = Array.from({length: 18}, (_, i) => `<polygon points="0,0 ${50 * Math.cos(i / 9 * Math.PI)},${50 * Math.sin(i / 9 * Math.PI)} ${50 * Math.cos((i + .45) / 9 * Math.PI)},${50 * Math.sin((i + .45) / 9 * Math.PI)}" fill="${pick(cfg.c)}"/>`).join('');
   root.innerHTML = `<div class="dim"></div>
     <svg class="rays" viewBox="-50 -50 100 100">${rays}</svg>
-    <div class="band" style="background:linear-gradient(90deg,transparent,${cfg.c[0]} 15%,${cfg.c[1] || cfg.c[0]} 50%,${cfg.c[0]} 85%,transparent)"></div>
+    <div class="band" style="--band-background:linear-gradient(90deg,transparent,${cfg.c[0]} 15%,${cfg.c[1] || cfg.c[0]} 50%,${cfg.c[0]} 85%,transparent)"></div>
     <img class="art ${s}" alt="">
     <div class="txt ${s}"><span class="lab">${esc(c.label || '대회 우승')}</span><span class="mv" style="text-shadow:0 4px 0 rgba(0,0,0,.45),0 0 28px ${glow},0 0 6px ${glow}">${esc(c.move)}</span>${c.name ? `<span class="who">${esc(c.name)}</span>` : ''}</div>
     <div class="lb t"></div><div class="lb b"></div>`;
