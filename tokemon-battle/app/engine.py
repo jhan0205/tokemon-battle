@@ -498,6 +498,9 @@ class Room:
         with self.lock:
             if self.phase != "waiting" or len(self.players) >= 2:
                 raise ValueError("이미 대전 중인 방이에요. 끝난 뒤 '방 비우기'를 눌러 주세요.")
+            allowed = getattr(self, "allowed", None)  # 대회 경기 방: 그 두 사람만
+            if allowed and (str(uid or "") not in allowed or any(p.get("uid") == uid for p in self.players)):
+                raise ValueError("이 대회 경기의 선수만 들어올 수 있어요.")
             if getattr(self, "mode", "") == "today":
                 if not isinstance(team, list) or not (1 <= len(team) <= TODAY_MAX):
                     raise ValueError("오늘 잡은 포켓몬이 1~%d마리 있어야 이 방에 들어갈 수 있어요." % TODAY_MAX)

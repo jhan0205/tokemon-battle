@@ -246,6 +246,28 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .h2h{font-weight:700;color:var(--soft);font-size:14px;margin-left:10px}
 @media (max-width:700px){.recs{grid-template-columns:1fr}}
 .room{display:flex;align-items:center;gap:10px;justify-content:space-between;border:2px solid var(--hair);border-radius:12px;padding:8px 12px;background:var(--panel)}
+.tourbn{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:2px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 14px;background:var(--panel);box-shadow:4px 4px 0 var(--line)}
+.tourbn span{flex:1;min-width:200px;color:var(--soft);font-size:14px}
+.tplayers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}
+.tp{display:flex;flex-direction:column;gap:2px;border:2px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.tp b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp small{color:var(--soft)}
+.tp.me{box-shadow:3px 3px 0 var(--line)}
+.tp.empty{border-style:dashed;border-color:var(--hair);color:var(--soft);justify-content:center}
+.bracket{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:8px}
+.bround{display:flex;flex-direction:column;justify-content:space-around;gap:10px}
+.bround h3{margin:0}
+.bm{border:2px solid var(--hair);border-radius:10px;padding:6px 8px;display:flex;flex-direction:column;gap:2px;background:var(--panel)}
+.bp{display:flex;gap:6px;align-items:baseline;overflow:hidden;white-space:nowrap}
+.bp small{color:var(--soft)}
+.bp.win{font-weight:800}
+.bp.lose{color:var(--soft);text-decoration:line-through}
+.bp.me{color:var(--accent)}
+.bst{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:4px}
+.bst small{color:var(--soft)}
+.bst button{font-size:12px;padding:2px 8px}
+.meb{font-weight:800}
+@media (max-width:640px){.tplayers{grid-template-columns:repeat(2,minmax(0,1fr))}.bracket{grid-template-columns:1fr}}
 .room .mode{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--ink);color:var(--paper);white-space:nowrap}
 .todayrow{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
 .todayrow .slot{width:40px;height:40px;display:grid;place-items:center;border-radius:8px;background:var(--paper);font-size:12px}
@@ -592,6 +614,91 @@ function whenText(t){
   if(!t) return '';
   const d = new Date(t);
   return `${d.getMonth() + 1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/* ---------- 대회 ---------- */
+let tourData = null, tourBusy = false;
+const TOUR_REASON = {noshow: '부전승'};
+const tourMine = () => !!(tourData && tourData.tour && tourData.tour.me != null && tourData.tour.phase !== 'done');
+function tourCnt(){
+  const t = tourData && tourData.tour;
+  if(!t || t.phase === 'done') return '';
+  return t.phase === 'open' ? ` <span class="cnt">${t.players.length}/${t.size}</span>` : ' <span class="cnt">진행 중</span>';
+}
+async function loadTour(){
+  try{ tourData = await call('/api/tour'); }catch(e){ return; }
+  if(pid || watching) return;
+  const box = document.getElementById('tourbox'); if(box) box.innerHTML = tourHTML();
+  const bn = document.getElementById('tourbanner'); if(bn) bn.innerHTML = tourBannerHTML();
+  const tb = app.querySelector('[data-tab="tour"]'); if(tb) tb.innerHTML = '대회' + tourCnt();
+  bindTour();
+}
+const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+function tourBannerHTML(){
+  const t = tourData && tourData.tour, m = t && t.mine;
+  if(!m) return '';
+  const opp = t.players[m.opp] || {};
+  return `<div class="tourbn" role="status"><b>대회 ${esc(m.round)} 경기 준비</b><span>vs ${esc(opp.name || '')} (${opp.rating || '-'}점) · 방 ${esc(m.code)} · ${m.left > 0 ? `${mmss(m.left)} 안에 안 들어오면 상대 부전승` : '곧 부전승 처리돼요'}</span>
+    <button class="primary" data-tourgo="${esc(m.code)}">경기 들어가기</button></div>`;
+}
+function tourHTML(){
+  if(!tourData) return `<div class="block"><p class="sub">불러오는 중…</p></div>`;
+  const t = tourData.tour, live = t && t.phase !== 'done';
+  const rules = `<p class="sub">${8}명이 모이면 바로 시작하는 토너먼트예요 (8강 → 준결승 → 결승). 라운드마다 남은 사람을 레이팅 순으로 세워 비슷한 사람끼리 붙어요. 경기는 일반 대전과 같고(6마리 중 3마리) 전적·레이팅에도 남아요.
+    경기 방이 열리고 ${Math.round(((t && t.noShow) || 180) / 60)}분 안에 안 들어오면 상대 부전승(둘 다 안 오면 레이팅 높은 쪽), 무승부면 다시 붙어요.</p>`;
+  let main = '';
+  if(!live){
+    main = `<div class="block box"><h2>대회</h2>${rules}<button class="primary" id="tourjoin">새 대회 참가하기</button></div>
+      ${t ? `<div class="block box"><h2>방금 끝난 대회</h2>${bracketHTML(t)}</div>` : ''}`;
+  }else if(t.phase === 'open'){
+    const inIt = t.me != null;
+    main = `<div class="block box"><h2>참가자 모집 중 ${t.players.length}/${t.size}</h2>${rules}
+      <div class="tplayers">${Array.from({length: t.size}, (_, i) => { const p = t.players[i];
+        return p ? `<span class="tp ${i === t.me ? 'me' : ''}"><b>${esc(p.name)}</b><small>${p.rating}점</small></span>` : `<span class="tp empty">빈자리</span>`; }).join('')}</div>
+      ${inIt ? `<p class="sub">참가했어요. ${t.size - t.players.length}명이 더 오면 시작해요. 이 탭을 열어 두면 경기 준비 알림이 떠요.</p><button id="tourleave">참가 취소</button>`
+        : `<button class="primary" id="tourjoin">참가하기</button>`}</div>`;
+  }else{
+    main = `<div class="block box"><h2>대회 진행 중</h2>${t.out ? '<p class="sub">이번 대회는 여기까지예요. 남은 경기를 관전할 수 있어요.</p>' : ''}${bracketHTML(t)}</div>`;
+  }
+  const me = tourData.me || {};
+  const mine = me.played ? `참가 ${me.played}번 · 우승 ${me.won}번 · 최고 ${me.best}위 · 대회 경기 ${me.wins}승` : '아직 대회 기록이 없어요.';
+  const recent = (tourData.recent || []).length ? (tourData.recent || []).map(r => `<div class="room"><span>${esc(r.when)}</span><span>${r.top.map(x =>
+      `<span class="${x.me ? 'meb' : ''}">${x.place}위 ${esc(x.name)}</span>`).join(' · ')}</span></div>`).join('') : '<p class="sub">아직 끝난 대회가 없어요.</p>';
+  const champs = (tourData.champions || []).length ? `<table class="tbl"><thead><tr><th>트레이너</th><th class="n">우승</th></tr></thead><tbody>${
+      tourData.champions.map(x => `<tr class="${x.me ? 'me' : ''}"><td>${esc(x.name)}</td><td class="n">${x.n}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">아직 우승자가 없어요.</p>';
+  return `${main}
+    <div class="block two"><div><h2>내 대회 기록</h2><p class="sub">${mine}</p><h2>지난 대회</h2><div class="rooms">${recent}</div></div>
+      <div><h2>우승 횟수</h2>${champs}</div></div>`;
+}
+function bracketHTML(t){
+  const P = i => t.players[i] || {name: '?', rating: 0};
+  const who = (i, m) => `<span class="bp ${m.winner === i ? 'win' : m.winner != null ? 'lose' : ''} ${i === t.me ? 'me' : ''}">${esc(P(i).name)} <small>${P(i).rating}</small>${t.phase === 'done' && P(i).place ? ` <small>${P(i).place}위</small>` : ''}</span>`;
+  const status = m => {
+    if(m.winner != null) return m.reason && TOUR_REASON[m.reason] ? `<small class="bs">${TOUR_REASON[m.reason]}</small>` : '';
+    if(!m.code) return '';
+    if(m.state === 'waiting') return `<small class="bs">입장 ${(m.here || []).length}/2 · 부전승까지 ${mmss(m.left || 0)}</small>`;
+    return `<small class="bs">대전 중${m.games > 1 ? ` · 재경기 ${m.games - 1}` : ''}</small><button data-watch="${esc(m.code)}">관전</button>`;
+  };
+  const later = ['8강', '준결승', '결승'].slice(t.rounds.length);  // 아직 열리지 않은 라운드
+  return `<div class="bracket">${t.rounds.map(r => `<div class="bround"><h3>${esc(r.name)}</h3>${r.matches.map(m =>
+    `<div class="bm">${who(m.a, m)}${who(m.b, m)}<div class="bst">${status(m)}</div></div>`).join('')}</div>`).join('')}${
+    later.map(n => `<div class="bround"><h3>${n}</h3><p class="sub" style="margin:0">앞 경기가 끝나면 열려요</p></div>`).join('')}</div>`;
+}
+function bindTour(){
+  const j = document.getElementById('tourjoin');
+  if(j) j.onclick = async () => {
+    if(tourBusy) return; tourBusy = true; setErr('');
+    try{ tourData = Object.assign(tourData || {}, await call('/api/tour/join', {name: trainer})); }catch(e){ setErr(e.message); }
+    tourBusy = false; loadTour();
+  };
+  const l = document.getElementById('tourleave');
+  if(l) l.onclick = async () => {
+    if(tourBusy) return; tourBusy = true; setErr('');
+    try{ await call('/api/tour/leave', {}); }catch(e){ setErr(e.message); }
+    tourBusy = false; loadTour();
+  };
+  app.querySelectorAll('[data-tourgo]').forEach(b => b.onclick = () => enter(false, b.dataset.tourgo, 'tour'));
+  app.querySelectorAll('#tourbox [data-watch]').forEach(b => b.onclick = () => startWatching(b.dataset.watch));
 }
 
 /* ---------- 전적 ---------- */
@@ -963,7 +1070,7 @@ async function refreshRooms(){
 }
 function battlesHTML(){
   if(!openBattles.length) return `<p class="sub" style="margin:0">지금 진행 중인 대전이 없어요.</p>`;
-  return openBattles.map(r => `<div class="room"><span><b>${esc(r.code)}</b> · ${esc(r.names[0] || '')} vs ${esc(r.names[1] || '')} · ${r.size}마리${r.turn ? ` · ${r.turn}턴` : ''}</span>
+  return openBattles.map(r => `<div class="room"><span><b>${esc(r.code)}</b>${r.tour ? ` <span class="mode">대회 ${esc(r.tour)}</span>` : ''} · ${esc(r.names[0] || '')} vs ${esc(r.names[1] || '')} · ${r.size}마리${r.turn ? ` · ${r.turn}턴` : ''}</span>
     <button data-watch="${esc(r.code)}">관전</button></div>`).join('');
 }
 function roomsHTML(){
@@ -1007,10 +1114,10 @@ function renderSetup(){
   const max = bringN();
   const loaded = !!files;
   if(focusIdx !== null && me.mons.length && !visibleIdx().includes(focusIdx)) focusIdx = null;
-  const TABS = [['battle', '대전'], ['practice', '연습 모드'], ['mons', '내 포켓몬'], ['record', '전적']];
+  const TABS = [['battle', '대전'], ['tour', '대회'], ['practice', '연습 모드'], ['mons', '내 포켓몬'], ['record', '전적']];
   const badgeCnt = prof && prof.badges ? ` <span class="cnt">${prof.badges.length}/${prof.gymCount || 8}</span>` : '';
   const tabBar = `<div class="tabs" role="tablist">${TABS.map(([k, v]) =>
-    `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${v}${k === 'mons' && loaded ? ` <span class="cnt">${picks.length}/${max}</span>` : ''}${k === 'practice' ? badgeCnt : ''}</button>`).join('')}</div>`;
+    `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${v}${k === 'mons' && loaded ? ` <span class="cnt">${picks.length}/${max}</span>` : ''}${k === 'practice' ? badgeCnt : ''}${k === 'tour' ? tourCnt() : ''}</button>`).join('')}</div>`;
   let body = '';
   if(tab === 'battle'){
     body = `<div class="block">${stripHTML()}</div>
@@ -1038,6 +1145,8 @@ function renderSetup(){
       <p class="sub">AI 관장과 겨뤄 이기면 뱃지를 얻어요. 앞 체육관 뱃지가 있어야 다음 체육관이 열려요. 양쪽 모두 Lv.${(gymsData && gymsData.level) || 50}로 맞춰 싸우고, 제한 시간이 없고, 전적·레이팅에는 남지 않아요.</p>
       <div id="boostline">${boostLine()}</div>
       <div id="gyms">${gymsHTML()}</div></div>`;
+  }else if(tab === 'tour'){
+    body = `<div class="block">${stripHTML()}</div><div id="tourbox">${tourHTML()}</div>`;
   }else if(tab === 'record'){
     body = `<div class="block box" id="profile">${profileHTML()}</div>`;
   }else{
@@ -1075,6 +1184,7 @@ function renderSetup(){
     <h1>토큰바 배틀</h1>
     <p class="sub">PokeTokenBar에서 모은 포켓몬으로 사내 동료와 턴제 대전을 합니다.</p>
     ${tabBar}
+    <div id="tourbanner">${tourBannerHTML()}</div>
     ${body}
     <div id="busy" class="busy" role="status"><i class="spin"></i><span></span></div>
     <p id="err" class="err" role="alert"></p>`;
@@ -1116,6 +1226,8 @@ function renderSetup(){
   bindRooms(); bindGyms();
   const tr = document.getElementById('training'); if(tr) tr.onclick = startTraining;
   if(tab === 'mons' && loaded){ bindCards(); bindTools(); placeDetail(); }
+  bindTour();
+  if(tab === 'tour' && !tourData) loadTour();
 }
 function bindCards(){
   const max = bringN();
@@ -1294,7 +1406,7 @@ async function startPractice(no){
   }catch(e){ setBusy(''); setErr(e.message); }
 }
 
-async function enter(asHost, joinCode){
+async function enter(asHost, joinCode, backTab){
   if(entering) return;
   setErr('');
   if(!me.mons.length){
@@ -1333,7 +1445,7 @@ async function enter(asHost, joinCode){
     setBusy('포켓몬 데이터를 보내는 중입니다…');
     const team = await packTeam(idx);
     const r = await call('/api/join', {code: c, name: trainer, team}, 30000);
-    tab = 'battle'; try{ localStorage.setItem('tbb-tab', 'battle'); }catch(e){}  // 끝나고 돌아올 탭
+    tab = backTab || 'battle'; try{ localStorage.setItem('tbb-tab', tab); }catch(e){}  // 끝나고 돌아올 탭
     code = c; pid = r.pid; save(); entering = false; startPolling();
   }catch(e){ setBusy(''); setErr(e.message); }
 }
@@ -1440,12 +1552,15 @@ function renderLobby(){
     document.getElementById('quit').onclick = quit;
     return;
   }
-  app.innerHTML = `<div class="bar"><span class="t">토큰바 배틀</span><button id="quit">방 비우고 나가기</button></div>
+  app.innerHTML = `<div class="bar"><span class="t">토큰바 배틀${st && st.tour ? ` · 대회 ${esc(st.tour)}` : ''}</span><button id="quit">방 비우고 나가기</button></div>
     <div class="wait">${s.phase === 'waiting'
       ? `<h2><i class="spin"></i>방에 들어왔어요. 상대를 기다리는 중</h2>
-         <p class="sub" style="margin:0 auto">상대에게 아래 방 코드를 알려 주세요. 상대가 들어오면 바로 시작합니다.</p>
+         ${st && st.tour
+           ? `<p class="sub" style="margin:0 auto">대회 경기 방이에요. 상대도 대회 탭의 알림에서 들어와요. 정해진 시간 안에 상대가 안 오면 부전승이에요.</p>
+              <p class="code" style="margin-top:12px">${esc(code || '')}</p>`
+           : `<p class="sub" style="margin:0 auto">상대에게 아래 방 코드를 알려 주세요. 상대가 들어오면 바로 시작합니다.</p>
          <p class="code" style="margin-top:12px">${esc(code || '')}</p>
-         <p class="sub" style="margin:8px auto 0">상대는 토큰바 배틀 화면의 '기다리는 방' 목록에서 바로 들어올 수도 있어요.</p>`
+         <p class="sub" style="margin:8px auto 0">상대는 토큰바 배틀 화면의 '기다리는 방' 목록에서 바로 들어올 수도 있어요.</p>`}`
       : `<h2><i class="spin"></i>상대와 연결됐어요. 대전을 준비하는 중</h2>`}
     </div><p id="err" class="err" role="alert"></p>`;
   document.getElementById('quit').onclick = quit;
@@ -1609,7 +1724,7 @@ function renderSelect(){
         <div class="selbar"><button id="confirm" class="primary" ${!locked && order.length === n ? '' : 'disabled'}>${locked ? '상대를 기다리는 중…' : `이 ${n}마리로 확정`}</button>
           ${locked ? '' : `<span class="sub" style="margin:0">기술을 바꾸지 않으면 지금 기술 그대로 나가요. 바꾼 기술은 기억해 두고 다음에도 그대로 가져가요. 시간 안에 고르지 않으면 앞의 ${n}마리가 자동으로 나가요.</span>`}</div></div>`;
   }
-  app.innerHTML = `<div class="bar"><span><span class="t">${watching ? '관전 · ' : ''}${st.practice ? (st.practice.kind === 'training' ? '트레이닝 · ' : '연습 · ') : ''}팀 공개</span><span class="h2h">${esc((st.names || []).join(' vs '))}</span><span class="h2h" id="watchers"></span></span>
+  app.innerHTML = `<div class="bar"><span><span class="t">${watching ? '관전 · ' : ''}${st.practice ? (st.practice.kind === 'training' ? '트레이닝 · ' : '연습 · ') : ''}${st.tour ? `대회 ${esc(st.tour)} · ` : ''}팀 공개</span><span class="h2h">${esc((st.names || []).join(' vs '))}</span><span class="h2h" id="watchers"></span></span>
       <button id="quit">${watching ? '관전 그만하기' : st.practice ? '나가기' : '나가기 (기권패)'}</button></div>
     <div class="timer" id="timer"><div class="tbar"><i></i></div><span></span></div>
     ${body}${emoteBarHTML()}<p id="err" class="err" role="alert"></p>${chatHTML()}`;
@@ -1676,7 +1791,7 @@ function buildBattle(){
     ? `<span><span class="t">관전</span><span class="h2h">${esc((st.names || []).join(' vs '))} · <span id="turn">토큰바 배틀</span></span><span class="h2h" id="watchers"></span></span><button id="quit">관전 그만하기</button>`
     : st.practice
     ? `<span><span class="t" id="turn">토큰바 배틀</span><span class="h2h">${st.practice.kind === 'training' ? `트레이닝 · 야생 ${esc((TYPE[st.practice.type] || [st.practice.type])[0])} 타입` : `연습 · ${esc(st.practice.leader)} 관장 · ${esc(st.practice.badge)}`}</span></span><button id="quit">나가기</button>`
-    : `<span><span class="t" id="turn">토큰바 배틀</span><span class="h2h" id="h2h">${esc(h2hText)}</span><span class="h2h" id="watchers"></span></span><button id="quit">방 비우고 나가기</button>`;
+    : `<span><span class="t" id="turn">토큰바 배틀</span>${st.tour ? `<span class="h2h">대회 ${esc(st.tour)}</span>` : ''}<span class="h2h" id="h2h">${esc(h2hText)}</span><span class="h2h" id="watchers"></span></span><button id="quit">방 비우고 나가기</button>`;
   app.innerHTML = `<div class="bar">${head}</div>
     <div class="field" id="field">
       ${plate('opp')}
@@ -2151,6 +2266,7 @@ document.getElementById('type-chart-dialog').addEventListener('close', () => doc
   try{ const info = await call('/api/me'); trainer = info.trainer || ''; myId = info.id || ''; me.teamMax = info.teamMax || 6; }
   catch(e){ app.innerHTML = `<h1>토큰바 배틀</h1><p class="note">${esc(e.message)}</p>`; return; }
   roomsTimer = setInterval(() => { if(!pid && !document.hidden) refreshRooms(); }, 5000);
+  loadTour(); setInterval(() => { if(!pid && !watching && !document.hidden && (tab === 'tour' || tourMine())) loadTour(); }, 3000);
   loadTicker(); setInterval(loadTicker, 15000);
   let resume = null;
   try{ resume = JSON.parse(sessionStorage.getItem('tbb') || 'null'); }catch(e){}

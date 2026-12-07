@@ -98,6 +98,18 @@ PokeTokenBar에서 모은 포켓몬으로 사내 동료와 턴제 대전을 하�
   - `matches`: id BIGINT PK auto, created_at DATETIME, p1 VARCHAR(120), p2 VARCHAR(120), winner VARCHAR(120) NULL, size TINYINT, turns INT, reason VARCHAR(12)
   - `bonds`: id BIGINT PK auto, uid VARCHAR(120), mon VARCHAR(64), battles INT, updated_at DATETIME (index uid, mon)
 
+## 대회 (토너먼트)
+
+- `대회` 탭에서 참가. 8명이 모이면 바로 시작하는 단판 토너먼트(8강 → 준결승 → 결승). 한 번에 대회 하나, 모집 중에는 참가 취소 가능.
+- 매칭: 라운드마다 남은 사람을 레이팅(대회 시작 때 값) 순으로 세워 옆 사람끼리 붙인다 (1-2, 3-4, ...).
+- 경기: 서버가 경기마다 방을 만들고 그 두 사람만 들어올 수 있다 (관전은 누구나, 일반 방 목록에는 안 나옴). 일반 대전과 같은 규칙(6마리 중 3마리)이고 전적·레이팅에도 남는다.
+- 경기 알림: 대회에 참가한 사람은 준비 화면 어느 탭에서든 `경기 들어가기` 알림을 본다 (3초마다 조회). 끝나면 대회 탭으로 돌아온다.
+- 방이 열리고 3분(`tournament.NO_SHOW`) 안에 안 들어오면 온 사람 부전승, 둘 다 안 오면 레이팅 높은 쪽이 올라간다. 무승부면 새 방에서 재경기. 자리를 비운 경기는 누군가 대회 탭을 보고 있으면 제한 시간마다 자동 선택으로 진행된다.
+- 순위: 우승 1, 준우승 2, 준결승 탈락 3(공동), 8강 탈락 5(공동). 대회 탭에 내 대회 기록(참가·우승·최고 순위·대회 경기 승), 지난 대회 상위, 우승 횟수 순위.
+- 저장: 진행 상태는 Redis(`tbb:tour:*`, 12시간). 기록은 playdb
+  - `tour_matches`: id, created_at(KST), tid VARCHAR(16), round TINYINT, p1, p2, winner VARCHAR(120), reason VARCHAR(12)(battle/noshow), room VARCHAR(8) (index tid)
+  - `tour_results`: id, created_at(KST), tid, uid VARCHAR(120), place TINYINT, rating INT(시작 때), wins TINYINT (index uid)
+
 ## 사용량 (나만 보는 대시보드)
 
 - 서버가 playdb `events`(created_at UTC, uid, kind, ref)에 남긴다: `visit` 하루 한 번(Redis 키로 중복 거름), 대전 시작 `pvp`(두 사람 몫)·`gym`·`training`(ref = 방 코드). 실패해도 게임에는 영향 없음.
@@ -114,6 +126,7 @@ tokemon-battle/
 │   ├── engine.py    # 배틀 규칙 (poke_battle.py 에서 옮김)
 │   ├── store.py     # 방 저장 (운영 Redis, 로컬 메모리)
 │   ├── records.py   # 전적 (playdb, 없으면 Redis)
+│   ├── tournament.py # 대회 (8명 토너먼트)
 │   ├── moves.json   # 기술 데이터 (PokeAPI CSV 에서 생성, 920개)
 │   └── page.html    # 화면 (폴더 읽기 + 대전)
 └── tests/
