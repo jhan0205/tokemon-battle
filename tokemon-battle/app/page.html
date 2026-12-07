@@ -681,20 +681,21 @@ const banHTML = () => (tourData && tourData.banned || []).length
 function tourHTML(){
   if(!tourData) return `<div class="block"><p class="sub">불러오는 중…</p></div>`;
   const t = tourData.tour, live = t && t.phase !== 'done';
-  const rules = `<p class="sub">${8}명이 모이면 바로 시작하는 토너먼트예요 (8강 → 준결승 → 결승). 라운드마다 남은 사람을 레이팅 순으로 세워 비슷한 사람끼리 붙어요. 경기는 일반 대전과 같고(6마리 중 3마리) 전적·레이팅에도 남아요.
+  const rules = `<p class="sub">${live && t.size ? t.size + '명이' : '정원(8명 또는 16명)이'} 모이면 바로 시작하는 토너먼트예요 (${live && t.size === 16 ? '16강 → ' : ''}8강 → 준결승 → 결승). 새 대회를 여는 사람이 8강·16강을 골라요. 라운드마다 남은 사람을 레이팅 순으로 세워 비슷한 사람끼리 붙어요. 경기는 일반 대전과 같고(6마리 중 3마리) 전적·레이팅에도 남아요.
     경기 방이 열리고 ${Math.round(((t && t.noShow) || 180) / 60)}분 안에 안 들어오면 상대 부전승(둘 다 안 오면 레이팅 높은 쪽), 무승부면 다시 붙어요.
     우승하면 그 결승에서 쓴 3마리는 다음 대회 한 번 데려갈 수 없어요.</p>${banHTML()}`;
   let main = '';
   if(!live){
-    main = `<div class="block box"><h2>대회</h2>${rules}<button class="primary" id="tourjoin">새 대회 참가하기</button></div>
+    main = `<div class="block box"><h2>대회</h2>${rules}<div style="display:flex;gap:8px;flex-wrap:wrap">${((t && t.sizes) || [8, 16]).map(n =>
+      `<button class="primary" data-tourjoin="${n}">${n}강 대회 열기</button>`).join(' ')}</div></div>
       ${t ? `<div class="block box"><h2>방금 끝난 대회</h2>${bracketHTML(t)}</div>` : ''}`;
   }else if(t.phase === 'open'){
     const inIt = t.me != null;
-    main = `<div class="block box"><h2>참가자 모집 중 ${t.players.length}/${t.size}</h2>${rules}
+    main = `<div class="block box"><h2>${t.size}강 참가자 모집 중 ${t.players.length}/${t.size}</h2>${rules}
       <div class="tplayers">${Array.from({length: t.size}, (_, i) => { const p = t.players[i];
         return p ? `<span class="tp ${i === t.me ? 'me' : ''}"><b>${esc(p.name)}</b><small>${p.rating}점</small></span>` : `<span class="tp empty">빈자리</span>`; }).join('')}</div>
       ${inIt ? `<p class="sub">참가했어요. ${t.size - t.players.length}명이 더 오면 시작해요. 이 탭을 열어 두면 경기 준비 알림이 떠요.</p><button id="tourleave">참가 취소</button>`
-        : `<button class="primary" id="tourjoin">참가하기</button>`}</div>`;
+        : `<button class="primary" data-tourjoin="">참가하기</button>`}</div>`;
   }else{
     main = `<div class="block box"><h2>대회 진행 중</h2>${banHTML()}${t.out ? '<p class="sub">이번 대회는 여기까지예요. 남은 경기를 관전할 수 있어요.</p>' : ''}${bracketHTML(t)}</div>`;
   }
@@ -779,18 +780,19 @@ function bracketHTML(t){
     if(m.state === 'waiting') return `<small class="bs">입장 ${(m.here || []).length}/2 · 부전승까지 ${mmss(m.left || 0)}</small>`;
     return `<small class="bs">대전 중${m.games > 1 ? ` · 재경기 ${m.games - 1}` : ''}</small><button data-watch="${esc(m.code)}">관전</button>`;
   };
-  const later = ['8강', '준결승', '결승'].slice(t.rounds.length);  // 아직 열리지 않은 라운드
+  const later = [...(t.size === 16 ? ['16강'] : []), '8강', '준결승', '결승'].slice(t.rounds.length);  // 아직 열리지 않은 라운드
   return `<div class="bracket">${t.rounds.map(r => `<div class="bround"><h3>${esc(r.name)}</h3>${r.matches.map(m =>
     `<div class="bm">${who(m.a, m)}${who(m.b, m)}<div class="bst">${status(m)}</div></div>`).join('')}</div>`).join('')}${
     later.map(n => `<div class="bround"><h3>${n}</h3><p class="sub" style="margin:0">앞 경기가 끝나면 열려요</p></div>`).join('')}</div>`;
 }
 function bindTour(){
-  const j = document.getElementById('tourjoin');
-  if(j) j.onclick = async () => {
+  app.querySelectorAll('[data-tourjoin]').forEach(j => j.onclick = async () => {
     if(tourBusy) return; tourBusy = true; setErr('');
-    try{ tourData = Object.assign(tourData || {}, await call('/api/tour/join', {name: trainer})); }catch(e){ setErr(e.message); }
+    const body = {name: trainer};
+    if(j.dataset.tourjoin) body.size = +j.dataset.tourjoin;  // 새 대회를 열 때만 정원을 보낸다
+    try{ tourData = Object.assign(tourData || {}, await call('/api/tour/join', body)); }catch(e){ setErr(e.message); }
     tourBusy = false; loadTour();
-  };
+  });
   const l = document.getElementById('tourleave');
   if(l) l.onclick = async () => {
     if(tourBusy) return; tourBusy = true; setErr('');
