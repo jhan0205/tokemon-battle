@@ -668,14 +668,18 @@ function tourBannerHTML(){
   const t = tourData && tourData.tour, m = t && t.mine;
   if(!m) return '';
   const opp = t.players[m.opp] || {};
-  return `<div class="tourbn" role="status"><b>대회 ${esc(m.round)} 경기 준비</b><span>vs ${esc(opp.name || '')} (${opp.rating || '-'}점) · 방 ${esc(m.code)} · ${m.left > 0 ? `${mmss(m.left)} 안에 안 들어오면 상대 부전승` : '곧 부전승 처리돼요'}</span>
+  return `<div class="tourbn" role="status"><b>대회 ${esc(m.round)} 경기 준비</b><span>vs ${esc(opp.name || '')} (${opp.rating || '-'}점) · 방 ${esc(m.code)} · ${m.left > 0 ? `${mmss(m.left)} 안에 안 들어오면 상대 부전승` : '곧 부전승 처리돼요'}${
+      (tourData.banned || []).length ? ` · 못 데려가는 포켓몬: ${tourData.banned.map(esc).join(', ')}` : ''}</span>
     <button class="primary" data-tourgo="${esc(m.code)}">경기 들어가기</button></div>`;
 }
+const banHTML = () => (tourData && tourData.banned || []).length
+  ? `<p class="sub" style="color:var(--accent);font-weight:700">지난 대회 우승에 쓴 ${tourData.banned.map(esc).join(', ')}은(는) 이번 대회에 데려갈 수 없어요. 데려갈 포켓몬에서 빼 두세요.</p>` : '';
 function tourHTML(){
   if(!tourData) return `<div class="block"><p class="sub">불러오는 중…</p></div>`;
   const t = tourData.tour, live = t && t.phase !== 'done';
   const rules = `<p class="sub">${8}명이 모이면 바로 시작하는 토너먼트예요 (8강 → 준결승 → 결승). 라운드마다 남은 사람을 레이팅 순으로 세워 비슷한 사람끼리 붙어요. 경기는 일반 대전과 같고(6마리 중 3마리) 전적·레이팅에도 남아요.
-    경기 방이 열리고 ${Math.round(((t && t.noShow) || 180) / 60)}분 안에 안 들어오면 상대 부전승(둘 다 안 오면 레이팅 높은 쪽), 무승부면 다시 붙어요.</p>`;
+    경기 방이 열리고 ${Math.round(((t && t.noShow) || 180) / 60)}분 안에 안 들어오면 상대 부전승(둘 다 안 오면 레이팅 높은 쪽), 무승부면 다시 붙어요.
+    우승하면 그 결승에서 쓴 3마리는 다음 대회 한 번 데려갈 수 없어요.</p>${banHTML()}`;
   let main = '';
   if(!live){
     main = `<div class="block box"><h2>대회</h2>${rules}<button class="primary" id="tourjoin">새 대회 참가하기</button></div>
@@ -688,7 +692,7 @@ function tourHTML(){
       ${inIt ? `<p class="sub">참가했어요. ${t.size - t.players.length}명이 더 오면 시작해요. 이 탭을 열어 두면 경기 준비 알림이 떠요.</p><button id="tourleave">참가 취소</button>`
         : `<button class="primary" id="tourjoin">참가하기</button>`}</div>`;
   }else{
-    main = `<div class="block box"><h2>대회 진행 중</h2>${t.out ? '<p class="sub">이번 대회는 여기까지예요. 남은 경기를 관전할 수 있어요.</p>' : ''}${bracketHTML(t)}</div>`;
+    main = `<div class="block box"><h2>대회 진행 중</h2>${banHTML()}${t.out ? '<p class="sub">이번 대회는 여기까지예요. 남은 경기를 관전할 수 있어요.</p>' : ''}${bracketHTML(t)}</div>`;
   }
   const me = tourData.me || {};
   const mine = me.played ? `참가 ${me.played}번 · 우승 ${me.won}번 · 최고 ${me.best}위 · 대회 경기 ${me.wins}승` : '아직 대회 기록이 없어요.';

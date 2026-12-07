@@ -656,6 +656,18 @@ def add_champion(tid: str, uid: str, mons: list[dict]) -> None:
         backend().add_champion({"tid": tid, "uid": uid, "mons": mons})
 
 
+def tour_ban(uid: str, exclude_tid: str = "") -> list[dict]:
+    """직전에 나간 대회(exclude_tid 제외)에서 우승했으면 그 결승 3마리 [{key, name}]. 다음 대회 한 번 못 쓴다."""
+    if not uid:
+        return []
+    rows = _cached("tour", lambda: backend().tour_results())  # 최근 것 먼저
+    last = next((r for r in rows if r["uid"] == uid and r["tid"] != exclude_tid), None)
+    if not last or int(last["place"]) != 1:
+        return []
+    row = next((c for c in champions(uid) if c["tid"] == last["tid"]), None)
+    return [{"key": m["key"], "name": m.get("name", "")} for m in (row or {}).get("mons", []) if m.get("key")]
+
+
 def champions(uid: str) -> list[dict]:
     """내 대회 우승 기록. 고르기 전(mon 없음)과 고른 것 모두"""
     return backend().champions(uid) if uid else []

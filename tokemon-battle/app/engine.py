@@ -517,6 +517,13 @@ class Room:
                 m["boost"] = sorted(set(boost))
             if not mons or any(not m["moves"] for m in mons):
                 raise ValueError("기술이 없는 포켓몬은 출전할 수 없어요.")
+            banned = {b["key"] for b in (getattr(self, "bans", None) or {}).get(str(uid or ""), [])}
+            hit = [m["name"] for m in mons if m["key"] and m["key"] in banned]
+            if hit:  # 대회: 지난 대회 우승에 쓴 포켓몬은 다음 대회 한 번 못 쓴다
+                raise ValueError(
+                    "지난 대회 우승에 쓴 포켓몬(%s)은 이번 대회에 데려올 수 없어요. 데려갈 포켓몬을 바꿔 주세요."
+                    % ", ".join(hit)
+                )
             name = (str(name or "").strip() or "트레이너")[:12]
             if self.players and self.players[0]["name"] == name:
                 name = name[:10] + " 2"
