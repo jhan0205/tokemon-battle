@@ -26,6 +26,9 @@ Routes:
     POST /api/training   트레이닝 시작 {name, team} -> {code, pid} (무작위 타입 야생 포켓몬)
     GET  /api/evs        내 포켓몬별 노력값
     POST /api/leave      방 비우고 나가기 {code, pid} (대전 중이면 기권패)
+    GET  /api/tour       대회: 지금 대회(모집·진행·결과), 지난 대회 상위, 내 대회 기록
+    POST /api/tour/join  대회 참가 {name} (8명이 되면 시작)
+    POST /api/tour/leave 모집 중인 대회에서 빠지기
     GET  /rs/{key}       참가자가 보낸 스프라이트
 """
 
@@ -43,7 +46,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from modules.app_factory import create_app
 from starlette.concurrency import run_in_threadpool
 
-from . import engine, practice, records, store
+from . import engine, practice, records, store, tournament
 
 app = create_app(title="tokemon-battle")
 logger.info("tokemon-battle: 전적 저장소 = {}", records.storage_name())
@@ -157,6 +160,10 @@ def _record(room, reason: str) -> None:
         records.record_match(p1, p2, winner, room.size, room.turn, reason)
     except Exception as e:  # noqa: BLE001
         logger.error("tokemon-battle: 전적 저장 실패 {}: {}", room.code, e)
+    try:
+        tournament.report(room)  # 대회 경기면 결과를 대회에 반영 (무승부면 재경기 방)
+    except Exception as e:  # noqa: BLE001
+        logger.error("tokemon-battle: 대회 결과 반영 실패 {}: {}", room.code, e)
 
 
 def _count_bonds(room) -> None:
@@ -280,13 +287,20 @@ def rooms() -> dict:
         {"code": m["code"], "size": m["size"], "mode": m.get("mode", ""), "host": (m.get("names") or [""])[0]}
         for m in metas
         if not m.get("practice")
+        and not m.get("tour")
         and m.get("phase") == "waiting"
         and len(m.get("names") or []) == 1
         and now - m.get("ts", 0) < 3600
     ]
     # 관전할 수 있는 대전: 진행 중이고 최근 5분 안에 움직임이 있던 방
     battles = [
-        {"code": m["code"], "size": m["size"], "names": m.get("names") or [], "turn": m.get("turn", 0)}
+        {
+            "code": m["code"],
+            "size": m["size"],
+            "names": m.get("names") or [],
+            "turn": m.get("turn", 0),
+            "tour": m.get("tour", ""),
+        }
         for m in metas
         if not m.get("practice")
         and m.get("phase") in ("select", "loading", "battle")
@@ -399,6 +413,8 @@ def state(code: str = "", pid: str = "", v: int = 0, l: int = -1) -> dict:  # no
     if room is None:
         return {"gone": True}
     out = dict(room.view(pid, v, since), watchers=store.watchers(code))
+    if getattr(room, "tour", None) and not out.get("gone"):
+        out["tour"] = room.tour["name"]
     if getattr(room, "practice", None) and not out.get("gone"):
         out["practice"] = {
             "kind": "training" if room.practice == practice.TRAINING else "gym",
@@ -684,7 +700,62 @@ def _leave_room(code: str, pid) -> None:
         if room.phase in ("select", "battle") and len(room.players) == 2 and not getattr(room, "practice", None):
             room.winner = 1 - seat  # 팀 공개 뒤나 대전 중에 나가면 기권패 (상대 팀 보고 도망가기 방지)
             _record(room, "forfeit")
+        elif room.phase == "waiting" and getattr(room, "tour", None):
+            # 대회 경기 방은 지우지 않는다 (부전승 시간은 방을 연 때부터 계속 센다)
+            room.players = [p for p in room.players if p["pid"] != pid]
+            room.v += 1
+            store.save(room)
+            return
         store.delete(code)
+
+
+# ----------------------------------------------------------------------------
+# 대회
+# ----------------------------------------------------------------------------
+@app.get("/api/tour")
+def tour_state(request: Request) -> dict:
+    """지금 대회 (모집 중·진행 중·막 끝난 것)와 지난 대회 결과, 내 대회 기록"""
+    uid = _uid(request)
+    t = tournament.current()
+    if t and t["phase"] == "running":
+        # 자리를 비운 경기도 제한 시간이 지나면 대신 골라 진행한다 (대회 락 밖에서: 끝나면 report 가 대회 락을 잡는다)
+        for m in t["rounds"][-1]["matches"]:
+            if m["winner"] is None and m["code"]:
+                _load_ticked(m["code"])
+        t = tournament.tick()
+    try:
+        summary = records.tour_summary(uid)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("tokemon-battle: 대회 기록 조회 실패: {}", e)
+        summary = {"recent": [], "me": {}, "champions": []}
+    return {"tour": tournament.view(t, uid), **summary}
+
+
+@app.post("/api/tour/join")
+async def tour_join(request: Request) -> dict:
+    """대회 참가 {name}. 8명이 되면 바로 시작한다."""
+    body = await _body(request)
+    uid, name = _uid(request), (str(body.get("name") or "").strip() or _login_name(request))[:12]
+    try:
+        t = await run_in_threadpool(tournament.join, uid, name)
+    except ValueError as e:
+        raise Fail(str(e)) from e
+    try:
+        await run_in_threadpool(records.set_name, uid, name)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("tokemon-battle: 이름 저장 실패: {}", e)
+    return {"tour": tournament.view(t, uid)}
+
+
+@app.post("/api/tour/leave")
+async def tour_leave(request: Request) -> dict:
+    """모집 중인 대회에서 빠지기"""
+    uid = _uid(request)
+    try:
+        t = await run_in_threadpool(tournament.leave, uid)
+    except ValueError as e:
+        raise Fail(str(e)) from e
+    return {"tour": tournament.view(t, uid)}
 
 
 @app.get("/rs/{key}")
