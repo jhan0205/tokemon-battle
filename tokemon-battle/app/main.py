@@ -27,7 +27,7 @@ Routes:
     GET  /api/evs        내 포켓몬별 노력값
     POST /api/leave      방 비우고 나가기 {code, pid} (대전 중이면 기권패)
     GET  /api/tour       대회: 지금 대회(모집·진행·결과), 지난 대회 상위, 내 대회 기록
-    POST /api/tour/join  대회 참가 {name} (8명이 되면 시작)
+    POST /api/tour/join  대회 참가 {name, size} (size 는 새 대회를 열 때만: 8 또는 16. 정원이 차면 시작)
     POST /api/tour/leave 모집 중인 대회에서 빠지기
     POST /api/tour/cine  우승 기술 고르기 {id, mon, slug} (결승 3마리 중 하나의 기술, 대회마다 한 번)
     POST /api/admin/feature 기능 켜고 끄기 {name, on} (관리자만. 관리자는 playdb flags.admins)
@@ -813,11 +813,12 @@ async def admin_feature(request: Request) -> dict:
 
 @app.post("/api/tour/join")
 async def tour_join(request: Request) -> dict:
-    """대회 참가 {name}. 8명이 되면 바로 시작한다."""
+    """대회 참가 {name, size}. 새 대회를 여는 사람이 정원(8/16)을 고르고, 정원이 차면 바로 시작한다."""
     body = await _body(request)
     uid, name = _uid(request), (str(body.get("name") or "").strip() or _login_name(request))[:12]
     try:
-        t = await run_in_threadpool(tournament.join, uid, name)
+        size = body.get("size")
+        t = await run_in_threadpool(tournament.join, uid, name, size if isinstance(size, int) else None)
     except ValueError as e:
         raise Fail(str(e)) from e
     try:

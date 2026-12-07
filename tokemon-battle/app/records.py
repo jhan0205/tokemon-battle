@@ -10,7 +10,7 @@ playdb 테이블 (테이블 생성 API 로 한 번 만든다. README 참고)
 - events(id, created_at, uid, kind, ref)   사용량 집계용 (created_at 은 UTC)
   kind: visit(하루 한 번) / pvp·gym·training(대전 시작, ref = 방 코드)
 - tour_matches(id, created_at, tid, round, p1, p2, winner, reason, room)   대회 경기 (reason: battle / noshow, created_at 은 KST)
-- tour_results(id, created_at, tid, uid, place, rating, wins)              대회 최종 순위 (place 1·2·3·5)
+- tour_results(id, created_at, tid, uid, place, rating, wins)              대회 최종 순위 (place 1·2·3·5·9)
 - champions(id, created_at, tid, uid, mons, mon, slug, picked_at)          대회 우승: 결승에서 고른 3마리(mons, JSON)와
   우승자가 고른 우승 기술 (mon = 포켓몬 고유 id, slug = 기술). 고르기 전에는 mon·slug 가 NULL
 - flags(name, value, updated_at)                                          기능 스위치 (cine = "1"/"0")와

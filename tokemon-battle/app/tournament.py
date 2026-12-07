@@ -1,4 +1,6 @@
-"""대회(토너먼트) - 8명이 모이면 시작하는 단판 토너먼트 (8강 -> 준결승 -> 결승).
+"""대회(토너먼트) - 정원(8명 또는 16명)이 모이면 시작하는 단판 토너먼트 (16강 -> 8강 -> 준결승 -> 결승).
+
+- 정원은 새 대회를 여는 첫 참가자가 고른다 (SIZES). 모집 중에는 바꿀 수 없다.
 
 - 한 번에 대회 하나. 진행 상태는 Redis(store) 에 JSON 하나로 두고, 대회 락을 잡고 고친다.
 - 매칭: 라운드마다 남은 사람을 레이팅(대회 시작 때 값) 순으로 세워 옆 사람끼리 붙인다.
@@ -6,7 +8,7 @@
 - 경기 방은 보통 대전과 같다 (6마리 중 3마리). 끝나면 일반 대전처럼 전적·레이팅에도 남는다.
 - 방이 열리고 NO_SHOW 초 안에 안 들어오면: 온 사람 부전승, 둘 다 안 오면 레이팅 높은 쪽이 올라간다.
 - 무승부면 같은 두 사람이 새 방에서 다시 한다.
-- 순위: 우승 1, 준우승 2, 준결승 탈락 3(공동), 8강 탈락 5(공동). 경기·순위는 records 로 남긴다.
+- 순위: 우승 1, 준우승 2, 준결승 탈락 3(공동), 8강 탈락 5(공동), 16강 탈락 9(공동). 경기·순위는 records 로 남긴다.
 - 직전 대회 우승자는 그 결승 3마리를 이번 대회에 데려올 수 없다 (대회 시작 때 정해 경기 방에 붙인다, room.bans).
 - 우승 보상: 결승에서 고른 3마리(기술 포함)를 남기고, 우승자가 그중 한 마리의 기술 하나를 우승 기술로 고른다.
   그 포켓몬이 그 기술을 대전에서 처음 쓸 때 시네마틱 연출이 나온다 (records.cinematics).
@@ -22,10 +24,11 @@ from loguru import logger
 
 from . import engine, records, store
 
-SIZE = 8
+SIZE = 8  # 기본 정원
+SIZES = (8, 16)
 NO_SHOW = 180  # 경기 방이 열리고 이 시간(초) 안에 안 들어오면 부전승
 TOUR_TTL = 12 * 3600
-ROUND_NAMES = {8: "8강", 4: "준결승", 2: "결승"}
+ROUND_NAMES = {16: "16강", 8: "8강", 4: "준결승", 2: "결승"}
 CUR_KEY = store.PREFIX + "tour:cur"
 LOCK = store.PREFIX + "lock:tour"
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -58,13 +61,26 @@ def round_name(n_players: int) -> str:
 # ----------------------------------------------------------------------------
 # 참가
 # ----------------------------------------------------------------------------
-def join(uid: str, name: str) -> dict:
+def size_of(t: dict) -> int:
+    return int(t.get("size") or SIZE)
+
+
+def join(uid: str, name: str, size: int | None = None) -> dict:
+    """참가. 열린 대회가 없으면 새로 연다 (정원 size 는 이때만 쓴다)."""
     if not uid:
         raise ValueError("로그인해야 대회에 나갈 수 있어요.")
     with store.backend().lock(LOCK):
         t = current()
         if t is None or t["phase"] == "done":
-            t = {"id": secrets.token_hex(4), "phase": "open", "created": time.time(), "players": [], "rounds": []}
+            size = size if size in SIZES else SIZE
+            t = {
+                "id": secrets.token_hex(4),
+                "phase": "open",
+                "created": time.time(),
+                "players": [],
+                "rounds": [],
+                "size": size,
+            }
         if t["phase"] != "open":
             raise ValueError("대회가 이미 진행 중이에요. 끝나면 다음 대회에 참가해 주세요.")
         name = (str(name or "").strip() or "트레이너")[:12]
@@ -73,7 +89,7 @@ def join(uid: str, name: str) -> dict:
             p["name"] = name
         else:
             t["players"].append({"uid": uid, "name": name, "rating": records.START_RATING})
-        if len(t["players"]) >= SIZE:
+        if len(t["players"]) >= size_of(t):
             _start(t)
         _save(t)
         return t
@@ -211,7 +227,7 @@ def _finish(t: dict) -> None:
     for i, rnd in enumerate(t["rounds"]):
         for m in rnd["matches"]:
             loser = m["b"] if m["winner"] == m["a"] else m["a"]
-            place[loser] = 2 ** (n - i - 1) + 1  # 결승 2, 준결승 3, 8강 5
+            place[loser] = 2 ** (n - i - 1) + 1  # 결승 2, 준결승 3, 8강 5, 16강 9
     final = t["rounds"][-1]["matches"][0]
     place[final["winner"]] = 1
     wins = {}
@@ -224,7 +240,7 @@ def _finish(t: dict) -> None:
         {
             "tid": t["id"],
             "uid": p["uid"],
-            "place": place.get(p["uid"], SIZE),
+            "place": place.get(p["uid"], size_of(t)),
             "rating": p["rating"],
             "wins": wins.get(p["uid"], 0),
         }
@@ -349,7 +365,8 @@ def view(t: dict | None, uid: str) -> dict | None:
     return {
         "id": t["id"],
         "phase": t["phase"],
-        "size": SIZE,
+        "size": size_of(t),
+        "sizes": list(SIZES),
         "players": [{"name": p["name"], "rating": p["rating"], "place": places.get(p["uid"])} for p in t["players"]],
         "rounds": rounds,
         "me": me,
