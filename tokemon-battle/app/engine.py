@@ -153,6 +153,44 @@ CHART = {  # 공격 타입 -> {방어 타입: 배율}
 }
 SELF_TARGETS = {"user", "users-field", "user-and-allies", "user-or-ally", "ally"}
 RECHARGE_MOVES = {"hyper-beam", "giga-impact"}
+# 위력 대신 정해진 양만큼 깎는 기술 (타입 상성은 무효 여부만 본다)
+FIXED_DAMAGE = {
+    "dragon-rage": lambda u, t: 40,
+    "sonic-boom": lambda u, t: 20,
+    "seismic-toss": lambda u, t: u["level"],
+    "night-shade": lambda u, t: u["level"],
+    "super-fang": lambda u, t: max(1, t["hp"] // 2),
+    "natures-madness": lambda u, t: max(1, t["hp"] // 2),
+    "ruination": lambda u, t: max(1, t["hp"] // 2),
+    "endeavor": lambda u, t: max(0, t["hp"] - u["hp"]),
+    "final-gambit": lambda u, t: u["hp"],
+}
+MAGNITUDE = ((10, 5), (30, 10), (50, 20), (70, 30), (90, 20), (110, 10), (150, 5))
+
+
+def variable_power(slug, u, t, u_spe, t_spe):
+    """상황에 따라 위력이 바뀌는 기술의 위력. 해당 없으면 None."""
+    if slug in ("flail", "reversal"):
+        r = 48 * u["hp"] // max(1, u["stats"]["hp"])
+        return 200 if r < 2 else 150 if r < 5 else 100 if r < 10 else 80 if r < 17 else 40 if r < 33 else 20
+    if slug == "electro-ball":
+        r = u_spe / max(1, t_spe)
+        return 150 if r >= 4 else 120 if r >= 3 else 80 if r >= 2 else 60 if r >= 1 else 40
+    if slug == "gyro-ball":
+        return min(150, int(25 * t_spe / max(1, u_spe)) + 1)
+    if slug in ("crush-grip", "wring-out"):
+        return max(1, 120 * t["hp"] // max(1, t["stats"]["hp"]))
+    if slug == "hard-press":
+        return max(1, 100 * t["hp"] // max(1, t["stats"]["hp"]))
+    if slug == "punishment":
+        return min(200, 60 + 20 * sum(max(0, v) for v in t["stages"].values()))
+    if slug == "magnitude":
+        return random.choices([p for p, _ in MAGNITUDE], [w for _, w in MAGNITUDE])[0]
+    if slug in ("return", "pika-papow", "veevee-volley"):
+        return 102  # 친밀도 최대 기준
+    return None
+
+
 SLUG_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 
 
@@ -1041,13 +1079,14 @@ class Room:
                 endured = self._hurt(t, t["hp"])
             elif slug == "psywave":
                 endured = self._hurt(t, max(1, u["level"] * random.randint(50, 150) // 100))
+            elif slug in FIXED_DAMAGE:
+                endured = self._hurt(t, FIXED_DAMAGE[slug](u, t))
+                if slug == "final-gambit":
+                    u["hp"] = 0
             else:
-                power = d["power"]
-                if slug == "gyro-ball":
-                    my_spe = F(u, "stats")["spe"] * stage_mult(u["stages"]["spe"])
-                    foe_spe = F(t, "stats")["spe"] * stage_mult(t["stages"]["spe"])
-                    power = min(150, int(25 * foe_spe / max(1, my_spe)) + 1)
-                power = power or 60
+                my_spe = F(u, "stats")["spe"] * stage_mult(u["stages"]["spe"])
+                foe_spe = F(t, "stats")["spe"] * stage_mult(t["stages"]["spe"])
+                power = variable_power(slug, u, t, my_spe, foe_spe) or d["power"] or 60
                 n = random.randint(d["minHits"], d["maxHits"]) if d.get("minHits") and d.get("maxHits") else 1
                 hits = 0
                 for _ in range(n):
@@ -1095,7 +1134,7 @@ class Room:
 
             # 추가 효과
             if d["sc"] and random.random() * 100 < (d["scChance"] or 100):
-                to = seat if d["cat"] == "damage+raise" else 1 - seat
+                to = seat if d["cat"] == "damage-raise" else 1 - seat
                 if self.act(to)["hp"] > 0:
                     for st, chg in d["sc"]:
                         self._stage(to, st, chg)
