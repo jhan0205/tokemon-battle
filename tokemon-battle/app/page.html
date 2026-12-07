@@ -1112,9 +1112,7 @@ function mvRowHTML(mv, on, attr){
 }
 /* 기술 설명 한 줄: 데미지가 있는지, 상태이상·능력치·회복 같은 추가 효과 (엔진이 처리하는 것 기준) */
 const AIL_OK = new Set(['paralysis', 'burn', 'poison', 'sleep', 'freeze', 'confusion']);
-const STATUS_SPECIAL = {protect: '이번 턴 상대 공격을 막음 (연속으로 쓰면 실패하기 쉬움)', rest: 'HP를 모두 회복하고 잠듦', transform: '상대 포켓몬으로 변신 (능력치·기술을 따라함)'};
-const statusWorks = mv => !!(STATUS_SPECIAL[mv.slug] || (mv.sc && mv.sc.length) || AIL_OK.has(mv.ail) || mv.heal > 0);
-/* 위력 대신 따로 계산하는 공격 기술 (engine.py 의 FIXED_DAMAGE·variable_power 와 맞춘다) */
+/* 위력 대신 따로 계산하는 공격 기술 (engine.py 의 FIXED_DAMAGE·variable_power, move_fx.py 의 power_of 와 맞춘다) */
 const MOVE_CALC = {
   'dragon-rage': '항상 HP 40만큼 데미지', 'sonic-boom': '항상 HP 20만큼 데미지',
   'seismic-toss': '내 레벨만큼 데미지', 'night-shade': '내 레벨만큼 데미지', psywave: '내 레벨의 0.5~1.5배만큼 데미지',
@@ -1124,25 +1122,145 @@ const MOVE_CALC = {
   'electro-ball': '내가 상대보다 빠를수록 위력이 셈 (40~150)', 'gyro-ball': '내가 상대보다 느릴수록 위력이 셈 (최대 150)',
   'crush-grip': '상대 HP가 많을수록 위력이 셈 (최대 120)', 'wring-out': '상대 HP가 많을수록 위력이 셈 (최대 120)',
   'hard-press': '상대 HP가 많을수록 위력이 셈 (최대 100)', punishment: '상대 능력치가 많이 올라 있을수록 위력이 셈 (60~200)',
-  magnitude: '위력이 10~150 사이에서 무작위', return: '위력 102', 'pika-papow': '위력 102', 'veevee-volley': '위력 102',
+  magnitude: '위력이 10~150 사이에서 무작위', return: '위력 102', frustration: '위력 102', 'pika-papow': '위력 102', 'veevee-volley': '위력 102',
+  'heavy-slam': '내가 상대보다 무거울수록 위력이 셈 (40~120)', 'heat-crash': '내가 상대보다 무거울수록 위력이 셈 (40~120)',
+  'low-kick': '상대가 무거울수록 위력이 셈 (20~120)', 'grass-knot': '상대가 무거울수록 위력이 셈 (20~120)',
+  counter: '이번 턴 받은 물리 데미지의 2배를 돌려줌', 'mirror-coat': '이번 턴 받은 특수 데미지의 2배를 돌려줌',
+  'metal-burst': '이번 턴 받은 데미지의 1.5배를 돌려줌', comeuppance: '이번 턴 받은 데미지의 1.5배를 돌려줌',
+  bide: '2턴 동안 참았다가 그동안 받은 데미지의 2배를 돌려줌', 'beat-up': '쓰러지지 않고 상태이상이 없는 우리 편 수만큼 연속 공격',
+  'spit-up': '비축한 개수만큼 위력 (1개당 100, 비축이 없으면 실패)', 'trump-card': 'PP가 적게 남을수록 위력이 셈 (40~200)',
+  present: '위력 40·80·120 중 무작위, 20% 확률로 오히려 상대를 회복시킴',
+  'last-respects': '쓰러진 우리 편 1마리당 위력 +50', 'rage-fist': '맞은 횟수 1번당 위력 +50 (최대 350)',
+  'natural-gift': '이 게임에는 도구가 없어서 실패', fling: '이 게임에는 도구가 없어서 실패',
 };
-/* 원작에서는 모으는 턴이 있지만 이 게임에서는 바로 공격하는 기술 */
-const TWO_TURN = new Set(['solar-beam', 'solar-blade', 'fly', 'dig', 'dive', 'bounce', 'sky-attack', 'skull-bash', 'razor-wind', 'phantom-force', 'shadow-force', 'meteor-beam', 'freeze-shock', 'ice-burn', 'sky-drop', 'electro-shot']);
+const TRAP_TXT = '4~5턴 동안 묶어서 매 턴 HP 1/8, 그동안 교체 불가';
+const PROTECT_TXT = '이번 턴 상대 공격을 막음 (연속으로 쓰면 실패하기 쉬움)';
+const NO_ITEM_TXT = '이 게임에는 도구가 없어서 효과 없음';
+const DOUBLES_TXT = '더블 배틀 전용이라 효과 없음';
+const WEATHER_TXT = '이 게임에는 날씨가 없어서 효과 없음';
+/* 따로 처리하는 기술의 설명 (move_fx.py 와 맞춘다). 변화 기술은 이 문장이 전부, 공격 기술은 데미지 뒤에 붙는다 */
+const MOVE_FX = {
+  protect: PROTECT_TXT, detect: PROTECT_TXT, 'mat-block': PROTECT_TXT,
+  'spiky-shield': PROTECT_TXT + ' + 물리 공격한 상대 HP 1/8 깎음', 'kings-shield': PROTECT_TXT + ' + 물리 공격한 상대 공격 -1',
+  'baneful-bunker': PROTECT_TXT + ' + 물리 공격한 상대를 독', 'burning-bulwark': PROTECT_TXT + ' + 물리 공격한 상대를 화상',
+  'silk-trap': PROTECT_TXT + ' + 물리 공격한 상대 스피드 -1', obstruct: PROTECT_TXT + ' + 물리 공격한 상대 방어 -2',
+  endure: '이번 턴 어떤 공격을 받아도 HP 1로 버팀 (연속으로 쓰면 실패하기 쉬움)',
+  'quick-guard': '이번 턴 상대의 선제 기술을 막음', 'crafty-shield': '이번 턴 상대의 변화 기술을 막음',
+  rest: 'HP를 모두 회복하고 2턴 동안 잠듦', transform: '상대 포켓몬으로 변신 (능력치·기술을 따라함)',
+  'focus-energy': '이후 급소에 맞히기 쉬워짐', 'laser-focus': '다음 턴 공격이 반드시 급소',
+  'lock-on': '다음 기술이 반드시 맞음', 'mind-reader': '다음 기술이 반드시 맞음',
+  substitute: 'HP 1/4로 대타를 만들어 공격과 변화 기술을 대신 받게 함', 'belly-drum': 'HP 절반을 깎고 공격을 최대(+6)로',
+  curse: '고스트 타입이면 내 HP 절반을 깎아 상대가 매 턴 HP 1/4을 잃게 함, 아니면 공격·방어 +1, 스피드 -1',
+  'aqua-ring': '매 턴 HP 1/16 회복', ingrain: '매 턴 HP 1/16 회복, 대신 교체할 수 없음',
+  'magnet-rise': '5턴 동안 떠올라 땅 기술을 맞지 않음', 'destiny-bond': '다음 행동 전에 상대 공격으로 쓰러지면 상대도 함께 쓰러짐',
+  grudge: '이번 턴 상대 공격으로 쓰러지면 그 기술의 PP를 0으로', imprison: '내가 가진 기술을 상대가 못 쓰게 함',
+  'magic-coat': '이번 턴 상대의 변화 기술을 되돌려 보냄', snatch: '이번 턴 상대가 쓰는 자기 강화 기술을 가로챔',
+  stockpile: '방어·특수방어 +1, 비축 1개 (3개까지)', swallow: '비축한 개수만큼 HP 회복 (1개 1/4, 2개 1/2, 3개 전부)',
+  refresh: '내 독·마비·화상을 고침', aromatherapy: '우리 편 모두의 상태이상을 고침', 'heal-bell': '우리 편 모두의 상태이상을 고침',
+  'take-heart': '특수공격·특수방어 +1, 내 상태이상을 고침', 'lunar-blessing': 'HP 1/4 회복, 내 상태이상을 고침',
+  acupressure: '무작위 능력치 하나 +2', 'power-trick': '내 공격과 방어를 맞바꿈',
+  conversion: '첫 번째 기술과 같은 타입이 됨', 'conversion-2': '상대가 마지막에 쓴 기술에 강한 타입이 됨',
+  camouflage: '필드에 맞는 타입이 됨 (필드가 없으면 노말)',
+  'healing-wish': '나는 쓰러지고 다음에 나오는 포켓몬의 HP와 상태이상을 모두 회복', 'lunar-dance': '나는 쓰러지고 다음에 나오는 포켓몬의 HP와 상태이상을 모두 회복',
+  'baton-pass': '턴이 끝나면 교체하고 능력치 변화·대타 등을 넘겨줌', teleport: '턴이 끝나면 교체',
+  'shed-tail': 'HP 절반으로 대타를 만들고 턴이 끝나면 교체해 대타를 넘겨줌', 'chilly-reception': '턴이 끝나면 교체 (날씨가 없어 눈은 내리지 않음)',
+  'parting-shot': '상대 공격·특수공격 -1, 턴이 끝나면 교체',
+  wish: '다음 턴 끝에 그 자리 포켓몬이 내 최대 HP 절반만큼 회복', 'revival-blessing': '쓰러진 우리 편 하나를 HP 절반으로 되살림',
+  'tidy-up': '양쪽의 설치물과 대타를 치우고 공격·스피드 +1',
+  reflect: '5턴 동안 우리 편이 받는 물리 데미지 절반', 'light-screen': '5턴 동안 우리 편이 받는 특수 데미지 절반',
+  safeguard: '5턴 동안 우리 편이 상태이상·혼란에 걸리지 않음', mist: '5턴 동안 상대가 우리 편 능력치를 낮추지 못함',
+  'lucky-chant': '5턴 동안 우리 편이 급소에 맞지 않음', tailwind: '4턴 동안 우리 편 스피드 2배',
+  haze: '양쪽 모든 능력치 변화를 원래대로', gravity: '5턴 동안 모두 땅에 붙고 명중률이 오름 (공중날기 등 사용 불가)',
+  'trick-room': '5턴 동안 느린 쪽이 먼저 움직임', 'wonder-room': '5턴 동안 모두의 방어와 특수방어가 뒤바뀜',
+  'water-sport': '5턴 동안 불꽃 기술 위력 1/3', 'mud-sport': '5턴 동안 전기 기술 위력 1/3',
+  'fairy-lock': '다음 턴 양쪽 모두 교체할 수 없음', 'ion-deluge': '이번 턴 노말 기술이 전기 타입이 됨',
+  'electric-terrain': '5턴 동안 땅에 있는 포켓몬의 전기 기술 1.3배, 잠들지 않음',
+  'grassy-terrain': '5턴 동안 땅에 있는 포켓몬의 풀 기술 1.3배, 매 턴 HP 1/16 회복, 지진 위력 절반',
+  'misty-terrain': '5턴 동안 땅에 있는 포켓몬이 상태이상에 걸리지 않고 드래곤 기술 데미지 절반',
+  'psychic-terrain': '5턴 동안 땅에 있는 포켓몬의 에스퍼 기술 1.3배',
+  'perish-song': '들은 포켓몬 모두 3턴 뒤에 쓰러짐 (교체하면 풀림)', 'court-change': '양쪽 편의 벽과 설치물을 맞바꿈',
+  'stealth-rock': '상대 편에 바위 설치: 교체해 들어올 때마다 바위 상성만큼 HP 깎음',
+  spikes: '상대 편에 압정 설치 (3번까지): 교체해 들어올 때마다 HP 1/8~1/4 깎음',
+  'toxic-spikes': '상대 편에 독압정 설치 (2번까지): 교체해 들어오면 독, 2번이면 맹독',
+  'sticky-web': '상대 편에 끈적끈적네트: 교체해 들어오면 스피드 -1', defog: '상대 회피 -1, 양쪽 설치물과 상대 편 벽을 치움',
+  copycat: '바로 전에 누군가 쓴 기술을 따라 씀', 'mirror-move': '상대가 마지막에 쓴 기술을 따라 씀',
+  metronome: '아무 기술이나 무작위로 씀', 'sleep-talk': '잠든 동안 내 다른 기술 하나를 무작위로 씀',
+  assist: '같은 편 다른 포켓몬의 기술 하나를 무작위로 씀', 'me-first': '상대가 쓰려는 공격 기술을 먼저 1.5배 위력으로 씀',
+  'nature-power': '필드에 따라 다른 기술이 됨 (필드가 없으면 트라이어택)',
+  roar: '상대를 강제로 교체시킴 (항상 나중에 씀)', whirlwind: '상대를 강제로 교체시킴 (항상 나중에 씀)',
+  'leech-seed': '매 턴 상대 HP 1/8을 빼앗아 내 쪽을 회복 (풀 타입에는 안 통함)',
+  taunt: '3턴 동안 상대가 변화 기술을 못 씀', torment: '상대가 같은 기술을 연속으로 못 씀',
+  'heal-block': '5턴 동안 상대가 회복하지 못함', disable: '상대가 마지막에 쓴 기술을 4턴 동안 봉함',
+  encore: '3턴 동안 상대가 마지막에 쓴 기술만 쓰게 함', spite: '상대가 마지막에 쓴 기술의 PP를 4 줄임',
+  mimic: '상대가 마지막에 쓴 기술을 이 자리에 배움 (교체하면 원래대로)', sketch: '상대가 마지막에 쓴 기술을 이 자리에 배움',
+  'mean-look': '상대가 교체할 수 없게 됨', block: '상대가 교체할 수 없게 됨', 'spider-web': '상대가 교체할 수 없게 됨',
+  octolock: '상대가 교체할 수 없고 매 턴 방어·특수방어 -1', attract: '성별이 다른 상대가 50% 확률로 행동하지 못함',
+  nightmare: '잠든 상대가 매 턴 HP 1/4을 잃음', yawn: '상대가 다음 턴 끝에 잠듦',
+  'odor-sleuth': '상대 회피를 무시하고 고스트 타입에도 노말·격투 기술이 맞게 됨', foresight: '상대 회피를 무시하고 고스트 타입에도 노말·격투 기술이 맞게 됨',
+  'miracle-eye': '상대 회피를 무시하고 악 타입에도 에스퍼 기술이 맞게 됨',
+  telekinesis: '3턴 동안 상대를 띄워 기술이 반드시 맞게 함', electrify: '이번 턴 상대 기술이 전기 타입이 됨',
+  'pain-split': '나와 상대의 HP를 합쳐 반씩 나눔', 'psych-up': '상대의 능력치 변화를 그대로 따라함',
+  'topsy-turvy': '상대의 능력치 변화를 반대로 뒤집음', 'guard-swap': '나와 상대의 방어·특수방어 변화를 맞바꿈',
+  'power-swap': '나와 상대의 공격·특수공격 변화를 맞바꿈', 'heart-swap': '나와 상대의 모든 능력치 변화를 맞바꿈',
+  'guard-split': '나와 상대의 방어·특수방어를 평균으로 맞춤', 'power-split': '나와 상대의 공격·특수공격을 평균으로 맞춤',
+  'speed-swap': '나와 상대의 스피드를 맞바꿈',
+  soak: '상대를 물 타입으로 바꿈', 'magic-powder': '상대를 에스퍼 타입으로 바꿈',
+  'trick-or-treat': '상대에게 고스트 타입을 더함', 'forests-curse': '상대에게 풀 타입을 더함', 'reflect-type': '상대와 같은 타입이 됨',
+  'worry-seed': '상대 특성을 불면으로 바꿈 (잠들지 않음)', 'simple-beam': '상대 특성을 단순으로 바꿈 (능력치 변화 2배)',
+  entrainment: '상대 특성을 내 특성으로 바꿈', 'gastro-acid': '상대 특성을 없앰', 'role-play': '상대 특성을 따라함',
+  doodle: '상대 특성을 따라함', 'skill-swap': '나와 상대의 특성을 맞바꿈',
+  'psycho-shift': '내 상태이상을 상대에게 옮김', powder: '이번 턴 상대가 불꽃 기술을 쓰면 터져서 상대 HP 1/4이 깎임',
+  splash: '아무 효과 없음 (원작도 같음)', celebrate: '아무 효과 없음 (원작도 같음)', 'hold-hands': '아무 효과 없음 (원작도 같음)',
+  'aurora-veil': '싸라기눈이 필요해서 이 게임에서는 실패',
+  // 공격 기술
+  'fire-spin': TRAP_TXT, wrap: TRAP_TXT, bind: TRAP_TXT, 'sand-tomb': TRAP_TXT, whirlpool: TRAP_TXT, infestation: TRAP_TXT,
+  clamp: TRAP_TXT, 'magma-storm': TRAP_TXT, 'thunder-cage': TRAP_TXT, 'snap-trap': TRAP_TXT,
+  'future-sight': '바로 맞지 않고 2턴 뒤에 공격이 들어감', 'doom-desire': '바로 맞지 않고 2턴 뒤에 공격이 들어감',
+  'solar-beam': '1턴째 빛을 모으고 2턴째 공격', 'solar-blade': '1턴째 빛을 모으고 2턴째 공격', 'sky-attack': '1턴째 힘을 모으고 2턴째 공격',
+  'razor-wind': '1턴째 바람을 모으고 2턴째 공격', 'freeze-shock': '1턴째 힘을 모으고 2턴째 공격', 'ice-burn': '1턴째 힘을 모으고 2턴째 공격',
+  'skull-bash': '1턴째 방어 +1 하며 모으고 2턴째 공격', 'meteor-beam': '1턴째 특수공격 +1 하며 모으고 2턴째 공격',
+  'electro-shot': '1턴째 특수공격 +1 하며 모으고 2턴째 공격',
+  fly: '1턴째 하늘로 올라가 대부분의 공격을 피하고 2턴째 공격', bounce: '1턴째 하늘로 뛰어올라 대부분의 공격을 피하고 2턴째 공격',
+  'sky-drop': '1턴째 하늘로 올라가 대부분의 공격을 피하고 2턴째 공격',
+  dig: '1턴째 땅속에 숨어 대부분의 공격을 피하고 2턴째 공격', dive: '1턴째 물속에 숨어 대부분의 공격을 피하고 2턴째 공격',
+  'phantom-force': '1턴째 사라졌다가 2턴째 방어를 뚫고 공격', 'shadow-force': '1턴째 사라졌다가 2턴째 방어를 뚫고 공격',
+  outrage: '2~3턴 동안 계속 쓰고 끝나면 혼란', thrash: '2~3턴 동안 계속 쓰고 끝나면 혼란',
+  'petal-dance': '2~3턴 동안 계속 쓰고 끝나면 혼란', 'raging-fury': '2~3턴 동안 계속 쓰고 끝나면 혼란',
+  'u-turn': '공격하고 턴이 끝나면 교체', 'volt-switch': '공격하고 턴이 끝나면 교체', 'flip-turn': '공격하고 턴이 끝나면 교체',
+  'dragon-tail': '공격하고 상대를 강제로 교체시킴', 'circle-throw': '공격하고 상대를 강제로 교체시킴',
+  'rapid-spin': '내 쪽 설치물·묶기·씨뿌리기를 치움', 'mortal-spin': '내 쪽 설치물·묶기·씨뿌리기를 치움',
+  'smack-down': '떠 있는 상대를 땅으로 떨어뜨림', 'syrup-bomb': '3턴 동안 상대 스피드 -1씩',
+  'throat-chop': '2턴 동안 상대가 소리 기술을 못 씀', 'psychic-noise': '2턴 동안 상대가 회복하지 못함',
+  'salt-cure': '매 턴 상대 HP 1/8 (물·강철 타입은 1/4)', 'stone-axe': '상대 편에 바위 설치', 'ceaseless-edge': '상대 편에 압정 설치',
+  'dire-claw': '50% 확률로 독·마비·잠듦 중 하나', chloroblast: '내 최대 HP 절반을 잃음',
+  'double-shock': '쓰고 나면 내 전기 타입이 사라짐', 'glaive-rush': '다음 턴 내가 받는 데미지 2배',
+  'ice-spinner': '필드를 없앰', 'raging-bull': '상대 편 리플렉터·빛의장막을 깸', 'brick-break': '상대 편 리플렉터·빛의장막을 깸',
+  'psychic-fangs': '상대 편 리플렉터·빛의장막을 깸',
+  'collision-course': '효과가 굉장할 때 위력 1.33배', 'electro-drift': '효과가 굉장할 때 위력 1.33배',
+  psyblade: '일렉트릭필드에서 위력 1.5배', 'fickle-beam': '30% 확률로 위력 2배',
+  'gigaton-hammer': '두 번 연속으로 쓸 수 없음', 'blood-moon': '두 번 연속으로 쓸 수 없음',
+  'hyper-drill': '방어를 뚫음', 'mighty-cleave': '방어를 뚫음', feint: '방어를 뚫고 풀어 버림',
+  'sucker-punch': '상대가 공격 기술을 골랐을 때만 성공', thunderclap: '상대가 공격 기술을 골랐을 때만 성공',
+  snore: '잠든 동안에만 쓸 수 있음',
+};
+for(const s of ['trick', 'switcheroo', 'bestow', 'recycle', 'embargo', 'magic-room', 'teatime', 'corrosive-gas']) MOVE_FX[s] = NO_ITEM_TXT;
+for(const s of ['helping-hand', 'after-you', 'follow-me', 'rage-powder', 'spotlight', 'ally-switch', 'quash', 'instruct', 'wide-guard', 'aromatic-mist', 'coaching', 'decorate']) MOVE_FX[s] = DOUBLES_TXT;
+for(const s of ['rain-dance', 'sunny-day', 'sandstorm', 'hail', 'snowscape']) MOVE_FX[s] = WEATHER_TXT;
+const statusWorks = mv => !!(MOVE_FX[mv.slug] || (mv.sc && mv.sc.length) || AIL_OK.has(mv.ail) || mv.heal > 0);
 const CAT_TODO = new Set(['', 'unique', 'field-effect', 'whole-field-effect', 'force-switch']);
 function moveDesc(mv){
   if(mv.cat === 'ohko') return '일격필살 · 맞으면 상대가 바로 기절 (명중이 낮음)';
   const known = AIL_OK.has(mv.ail) ? mv : {...mv, ail: 'none'};  // 엔진이 처리하지 않는 상태이상(묶기 등)은 빼고 보여 준다
+  const extra = MOVE_FX[mv.slug];
   if(mv.cls !== 'status'){
     const fx = moveEffects(known);
+    if(extra) fx.push(extra);
     const base = MOVE_CALC[mv.slug] || (mv.power ? '데미지를 줌' : '데미지를 줌 (이 게임에서는 위력 60으로 계산)');
-    const notes = [];
-    if(TWO_TURN.has(mv.slug)) notes.push('이 게임에서는 모으는 턴 없이 바로 공격');
-    else if(!MOVE_CALC[mv.slug] && mv.power && (CAT_TODO.has(mv.cat) || !(AIL_OK.has(mv.ail) || ['none', 'unknown'].includes(mv.ail))))
-      notes.push('원작의 특수 효과는 아직 없음');
-    return `${base}${fx.length ? ' + ' + fx.join(', ') : ''}${notes.length ? ' · ' + notes.join(', ') : ''}`;
+    const todo = !extra && !MOVE_CALC[mv.slug] && mv.power && (CAT_TODO.has(mv.cat) || !(AIL_OK.has(mv.ail) || ['none', 'unknown'].includes(mv.ail)));
+    return `${base}${fx.length ? ' + ' + fx.join(', ') : ''}${todo ? ' · 원작의 특수 효과는 아직 없음' : ''}`;
   }
   if(!statusWorks(mv)) return '데미지 없음 · 이 게임에서는 아직 효과가 없어요';
-  return '데미지 없음 · ' + (STATUS_SPECIAL[mv.slug] || moveEffects(known).join(', '));
+  return '데미지 없음 · ' + (extra || moveEffects(known).join(', '));
 }
 /* 추천 기술: 기대 위력(위력×자속×명중×연속기×능력치)이 큰 순으로 고르되, 이미 고른 기술과 겹치는 타입은 깎고
    새로 효과가 굉장해지는 타입이 많으면 더 준다. 공격 기술이 모자라면 변화 기술로 채운다. */
@@ -2076,7 +2194,8 @@ function renderControls(waiting){
   const canMove = need === 'move';
   const noPP = mine.moves.every(m => m.pp <= 0);
   const prompt = playing ? '…' : need === 'move' ? `${mine.name}에게 무엇을 시킬까?`
-    : need === 'switch' ? '다음에 내보낼 포켓몬을 골라 주세요.' : '상대가 고르는 중…';
+    : need === 'switch' ? '다음에 내보낼 포켓몬을 골라 주세요.'
+    : s.locked && !playing ? '기술을 이어서 쓰는 중이에요. 이번 턴은 고르지 않아도 돼요.' : '상대가 고르는 중…';
   const moves = noPP
     ? `<button class="mv" data-m="-1" ${canMove ? '' : 'disabled'}>발버둥<small>쓸 수 있는 기술이 없어요</small></button>`
     : mine.moves.map((m, i) => `<button class="mv" data-m="${i}" style="--c:${(TYPE[m.type]||[])[1]||'#777'}" ${canMove && m.pp > 0 ? '' : 'disabled'}>
@@ -2084,17 +2203,17 @@ function renderControls(waiting){
   const bench = you.team.map((m, i) => {
     if(i === you.active) return '';
     const p = Math.ceil(m.hp * 100 / m.maxhp);
-    const ok = m.hp > 0 && (need === 'move' || need === 'switch');
+    const ok = m.hp > 0 && (need === 'switch' || (need === 'move' && !s.trapped));
     return `<button class="bn" data-s="${i}" ${ok ? '' : 'disabled'}>${m.front ? `<img src="${esc(img(m.front))}" alt="">` : ''}
       <span>${esc(m.name)} Lv.${m.level}${m.status ? ' ' + STATUS[m.status] : ''}${m.hp <= 0 ? ' 기절' : ''}</span>
       <span class="hpbar"><i class="${hpClass(p)}" style="width:${p}%"></i></span><span>교체</span></button>`;
   }).join('');
   const mustSwitch = need === 'switch';
-  const alertBox = mustSwitch ? `<div class="alert" role="alert">${esc(iga(mine.name))} 쓰러졌어요! 다음에 내보낼 포켓몬을 골라 주세요.
+  const alertBox = mustSwitch ? `<div class="alert" role="alert">${mine.hp > 0 ? '교체할 포켓몬을 골라 주세요.' : esc(iga(mine.name)) + ' 쓰러졌어요! 다음에 내보낼 포켓몬을 골라 주세요.'}
     <small>제한 시간 안에 고르지 않으면 자동으로 나갑니다.</small></div>` : '';
   el.innerHTML = `<div class="timer" id="timer"><div class="tbar"><i></i></div><span></span></div>
     ${alertBox}${mustSwitch ? '' : `<p class="prompt">${esc(prompt)}</p>`}
-    ${mustSwitch ? '' : `<div class="moves">${moves}</div>`}<div class="bench">${mustSwitch ? bench.replaceAll('class="bn"', 'class="bn pickme"') : bench}</div>`;
+    ${mustSwitch ? '' : `<div class="moves">${moves}</div>`}${canMove && s.trapped ? '<p class="sub">묶여 있어서 지금은 교체할 수 없어요.</p>' : ''}<div class="bench">${mustSwitch ? bench.replaceAll('class="bn"', 'class="bn pickme"') : bench}</div>`;
   updateTimer();
   if(mustSwitch) notifySwitch();
   el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => send('move', +b.dataset.m));
