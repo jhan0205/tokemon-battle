@@ -30,6 +30,7 @@ Routes:
     POST /api/tour/join  대회 참가 {name} (8명이 되면 시작)
     POST /api/tour/leave 모집 중인 대회에서 빠지기
     POST /api/tour/cine  우승 기술 고르기 {id, mon, slug} (결승 3마리 중 하나의 기술, 대회마다 한 번)
+    POST /api/admin/feature 기능 켜고 끄기 {name, on} (관리자만. 관리자는 playdb flags.admins)
     GET  /rs/{key}       참가자가 보낸 스프라이트
 """
 
@@ -601,7 +602,7 @@ def _with_evs(team, uid: str):
     except Exception:  # noqa: BLE001
         bonds = {}
     try:
-        cines = records.cinematics(uid) if uid else {}
+        cines = records.cinematics(uid) if uid and records.feature("cine") else {}
     except Exception:  # noqa: BLE001
         cines = {}
     out = []
@@ -733,7 +734,14 @@ def tour_state(request: Request) -> dict:
     except Exception as e:  # noqa: BLE001
         logger.warning("tokemon-battle: 대회 기록 조회 실패: {}", e)
         summary = {"recent": [], "me": {}, "champions": []}
-    return {"tour": tournament.view(t, uid), **summary, "cups": _cups(uid)}
+    feats = records.features()
+    return {
+        "tour": tournament.view(t, uid),
+        **summary,
+        "cups": _cups(uid) if feats["cine"] else [],
+        "features": feats,
+        "admin": records.is_admin(uid),
+    }
 
 
 def _cups(uid: str) -> list[dict]:
@@ -764,6 +772,8 @@ async def tour_cine(request: Request) -> dict:
     """우승 기술 고르기 {id, mon, slug}. 대회마다 한 번."""
     body = await _body(request)
     uid = _uid(request)
+    if not await run_in_threadpool(records.feature, "cine"):
+        raise Fail("지금은 우승 기술 연출이 꺼져 있어요.")
     try:
         await run_in_threadpool(
             records.pick_champion,
@@ -775,6 +785,21 @@ async def tour_cine(request: Request) -> dict:
     except ValueError as e:
         raise Fail(str(e)) from e
     return {"cups": await run_in_threadpool(_cups, uid)}
+
+
+@app.post("/api/admin/feature")
+async def admin_feature(request: Request) -> dict:
+    """기능 켜고 끄기 {name, on} (관리자만)"""
+    body = await _body(request)
+    try:
+        feats = await run_in_threadpool(
+            records.set_feature, _uid(request), str(body.get("name") or ""), bool(body.get("on"))
+        )
+    except PermissionError as e:
+        raise Fail(str(e), 403) from e
+    except ValueError as e:
+        raise Fail(str(e)) from e
+    return {"features": feats}
 
 
 @app.post("/api/tour/join")

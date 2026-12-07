@@ -13,6 +13,8 @@ playdb 테이블 (테이블 생성 API 로 한 번 만든다. README 참고)
 - tour_results(id, created_at, tid, uid, place, rating, wins)              대회 최종 순위 (place 1·2·3·5)
 - champions(id, created_at, tid, uid, mons, mon, slug, picked_at)          대회 우승: 결승에서 고른 3마리(mons, JSON)와
   우승자가 고른 우승 기술 (mon = 포켓몬 고유 id, slug = 기술). 고르기 전에는 mon·slug 가 NULL
+- flags(name, value, updated_at)                                          기능 스위치 (cine = "1"/"0")와
+  관리자 목록 (admins = 쉼표로 구분한 아이디). 관리자는 DB 에서 직접 넣는다
 - bonds(id, uid, mon, battles, updated_at)   포켓몬별 함께 나간 대전 수 (mon = PokeTokenBar 도감 id)
 
 승패·상대전적·레이팅·순위는 matches 만 보고 계산한다. 따로 세는 숫자가 없어서 어긋날 일이 없다.
@@ -166,6 +168,17 @@ class PlaydbRecords:
             )
         return bool(n.affected_rows)
 
+    def flags(self) -> dict[str, str]:
+        with self._client() as pdb:
+            rows = pdb.query("SELECT name, value FROM flags LIMIT 100").records
+        return {r["name"]: str(r["value"] or "") for r in rows}
+
+    def set_flag(self, name: str, value: str) -> None:
+        with self._client() as pdb:
+            n = pdb.query("UPDATE flags SET value = %s, updated_at = %s WHERE name = %s", [value, _kst_now(), name])
+            if not n.affected_rows:
+                pdb.insert_row("flags", {"name": name, "value": value, "updated_at": _kst_now()})
+
     def tour_results(self) -> list[dict]:
         with self._client() as pdb:
             rows = pdb.query(
@@ -253,6 +266,16 @@ class KVRecords:
         return self._get(self.T_KEY, [])
 
     C_KEY = store.PREFIX + "rec:champions"
+    F_KEY = store.PREFIX + "rec:flags"
+
+    def flags(self) -> dict[str, str]:
+        return self._get(self.F_KEY, {})
+
+    def set_flag(self, name: str, value: str) -> None:
+        with store.backend().lock(store.PREFIX + "lock:rec"):
+            allf = self._get(self.F_KEY, {})
+            allf[name] = value
+            store.backend().set(self.F_KEY, json.dumps(allf, ensure_ascii=False).encode(), KV_TTL)
 
     def add_champion(self, row: dict) -> None:
         with store.backend().lock(store.PREFIX + "lock:rec"):
@@ -663,3 +686,41 @@ def cinematics(uid: str) -> dict[str, dict[str, str]]:
         if r.get("mon") and r.get("slug"):
             out.setdefault(r["mon"], {})[r["slug"]] = cine_label(r)
     return out
+
+
+# ----------------------------------------------------------------------------
+# 기능 스위치 (관리자만 켜고 끈다)
+# ----------------------------------------------------------------------------
+FEATURES = {"cine": True}  # 이름 -> 기본값 (DB 에 값이 없을 때)
+
+
+def _flags() -> dict[str, str]:
+    try:
+        return _cached("flags", lambda: backend().flags())
+    except Exception as e:  # noqa: BLE001
+        logger.warning("tokemon-battle: 기능 스위치 조회 실패, 기본값 사용: {}", e)
+        return {}
+
+
+def features() -> dict[str, bool]:
+    f = _flags()
+    return {k: (f[k] == "1") if k in f else v for k, v in FEATURES.items()}
+
+
+def feature(name: str) -> bool:
+    return features().get(name, False)
+
+
+def is_admin(uid: str) -> bool:
+    admins = {a.strip().lower() for a in _flags().get("admins", "").split(",") if a.strip()}
+    return bool(uid) and uid.lower() in admins
+
+
+def set_feature(uid: str, name: str, on: bool) -> dict[str, bool]:
+    if not is_admin(uid):
+        raise PermissionError("관리자만 바꿀 수 있어요.")
+    if name not in FEATURES:
+        raise ValueError("없는 기능이에요.")
+    backend().set_flag(name, "1" if on else "0")
+    _invalidate()
+    return features()
