@@ -118,7 +118,7 @@ PokeTokenBar에서 모은 포켓몬으로 사내 동료와 턴제 대전을 하�
 - 그 포켓몬이 대전(일반·대회·연습 모두)에서 그 기술을 처음 쓸 때 화면 전체 컷인이 나온다: 그 포켓몬의 공식 일러스트(이로치면 이로치), `대회 우승 · 날짜`, 기술 이름, 기술 타입 색 입자. 상대와 관전자도 같이 본다. 기술 효과는 그대로, 대전마다 기술당 한 번, 변신 중에는 안 나온다. 움직임 줄이기 설정이면 정지 화면만 잠깐.
 - 우승 기술은 서버가 대전에 들어갈 때 붙인다 (`records.cinematics`, 화면에서 보낸 값은 버림).
 - 켜고 끄기: 관리자는 대회 탭 `관리`에서 끄고 켠다 (`POST /api/admin/feature {name: "cine", on}`). 끄면 우승 보상 화면이 숨고 새로 시작하는 대전에 연출을 붙이지 않는다. 우승 기록은 계속 쌓인다. 여러 프로세스에 반영되기까지 최대 5초.
-- GO 이펙트 (`pogo` 스위치, 기본 켜짐): 컷인에 Pokémon GO 이펙트 텍스처(도는 빛 고리, 섬광, 충격파, 타입별 입자·프레임 이펙트)와 타입별 Max 기술 효과음을 얹는다. 파일은 이 저장소에 넣지 않고 브라우저가 [PokeMiners/pogo_assets](https://github.com/PokeMiners/pogo_assets) 에서 그때그때 불러온다. 끄면 기존 연출만 나온다.
+- GO 이펙트 (`pogo` 스위치, 기본 켜짐): 모든 대전의 기술 이펙트(특수 기술 기 모으기·날아가는 타입 텍스처, 변화 기술 빛 고리)와 피격 이펙트(충격 무늬, 충격파, 타입 입자·프레임 이펙트, 효과가 굉장하면 섬광)에 GO 텍스처를 얹는다. 우승 기술 컷인에는 Pokémon GO 이펙트 텍스처(도는 빛 고리, 섬광, 충격파, 타입별 입자·프레임 이펙트)와 타입별 Max 기술 효과음을 얹는다. 파일은 이 저장소에 넣지 않고 브라우저가 [PokeMiners/pogo_assets](https://github.com/PokeMiners/pogo_assets) 에서 그때그때 불러온다. 끄면 기존 연출만 나온다.
 - 기능 스위치·관리자: playdb `flags`(name VARCHAR(32) PK, value TEXT, updated_at). `cine` = "1"/"0"(없으면 켜짐), `admins` = 쉼표로 구분한 아이디. 관리자는 DB 에서 직접 넣는다.
 - 저장: playdb `champions`: id, created_at(KST), tid, uid, mons TEXT(JSON), mon VARCHAR(64)(포켓몬 고유 id), slug VARCHAR(64), picked_at (index uid). 고르기 전에는 mon·slug 가 NULL
 

@@ -296,7 +296,7 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .cine .mv{font-size:clamp(34px,8vw,84px);font-weight:900;line-height:1.05;text-shadow:0 4px 0 rgba(0,0,0,.45),0 0 28px currentColor;word-break:keep-all}
 .cine .who{font-size:clamp(13px,2.4vw,18px);font-weight:700;opacity:.85}
 .cine .pt{position:absolute}
-.cine .tx{position:absolute;pointer-events:none;will-change:transform,opacity;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;background-repeat:no-repeat}
+.tx{position:absolute;pointer-events:none;will-change:transform,opacity;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;background-repeat:no-repeat}
 @media (max-width:640px){.tplayers{grid-template-columns:repeat(2,minmax(0,1fr))}.bracket{grid-template-columns:1fr}}
 .room .mode{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--ink);color:var(--paper);white-space:nowrap}
 .todayrow{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
@@ -715,7 +715,7 @@ function cupsHTML(){
     <div class="cups">${cups.map(cupHTML).join('')}</div></div>`;
 }
 /* 관리자: 기능 켜고 끄기 */
-const FEATURE_NAMES = {cine: '대회 우승 기술 시네마틱', pogo: '컷인에 Pokémon GO 이펙트·효과음 (외부에서 불러옴)'};
+const FEATURE_NAMES = {cine: '대회 우승 기술 시네마틱', pogo: 'Pokémon GO 이펙트 (컷인·기술·피격, 외부에서 불러옴)'};
 function adminHTML(){
   if(!tourData || !tourData.admin) return '';
   const f = tourData.features || {};
@@ -2254,6 +2254,68 @@ function pogoLayer(root, type, cfg, glow, cx, cy, D, go){
   return jobs;
 }
 
+/* 대전 기술 이펙트에도 GO 텍스처를 얹는다 (pogo 스위치). 기존 연출 위에 더해지고, 못 불러오면 기존 연출만 보인다. */
+const pogoBattle = () => pogoOn() && !quiet();
+let _pogoPre = false;
+function pogoPrefetch(){
+  if(_pogoPre) return; _pogoPre = true;
+  const files = new Set(['impact03.png', 'shock_wave_toon.png', 'FlashSpike.png', 'TwirlRing.png', 'fx_star_ring_thin.png']);
+  for(const g of Object.values(POGO_TYPE)) for(const x of [g.p, g.p2, g.fb]) if(x) files.add(x[0]);
+  files.forEach(pogoLoad);
+}
+function pogoFx(file, o, frames, ms, delay, easing){
+  return fly(pogoTex(document.getElementById('fx'), file, o), frames, ms, delay, easing);
+}
+function pogoPart(pg, color, x, y, w){
+  const parts = [pg.p, pg.p2].filter(Boolean), [f, mask, gc, gr] = pick(parts);
+  return pogoTex(document.getElementById('fx'), f, {x, y, w, mask, color, grid: gc ? [gc, gr] : null, cell: gc ? [Math.floor(rnd(0, gc)), Math.floor(rnd(0, gr))] : null});
+}
+/* 특수 기술: 쓰는 쪽에 빛이 모인다 */
+function pogoCharge(type, a){
+  const cfg = FX[type] || FX.normal, glow = cfg.dim ? cfg.c[1] : cfg.c[0];
+  return pogoFx('TwirlRing.png', {x: a.x, y: a.y, w: Math.max(a.w, a.h) * 1.4, mask: 1, color: glow},
+    [{transform: T(0, 0, 'scale(1.5) rotate(0)'), opacity: 0}, {transform: T(0, 0, 'scale(.9) rotate(-120deg)'), opacity: 1, offset: .5}, {transform: T(0, 0, 'scale(.3) rotate(-240deg)'), opacity: 0}], 300, 0, 'ease-in');
+}
+/* 특수 기술: 타입 텍스처가 날아간다 */
+function pogoShot(type, a, b){
+  const pg = POGO_TYPE[type] || POGO_TYPE.normal, cfg = FX[type] || FX.normal, jobs = [];
+  for(let i = 0; i < 4; i++){
+    const d = pogoPart(pg, pick(cfg.c.concat(['#ffffff'])), a.x, a.y, i === 0 ? 44 : rnd(22, 32));
+    jobs.push(fly(d, [{transform: T(0, 0, 'scale(.5) rotate(0)'), opacity: 1}, {transform: T(b.x - a.x + rnd(-10, 10), b.y - a.y + rnd(-10, 10), 'scale(1.1) rotate(260deg)'), opacity: 1, offset: .9},
+      {transform: T(b.x - a.x, b.y - a.y, 'scale(1.5) rotate(300deg)'), opacity: 0}], 330, i * 55, 'ease-in'));
+  }
+  return Promise.all(jobs);
+}
+/* 변화 기술: 대상 둘레로 빛 고리 */
+function pogoAura(type, p){
+  const cfg = FX[type] || FX.normal, glow = cfg.dim ? cfg.c[1] : cfg.c[0], S = Math.max(p.w, p.h);
+  return Promise.all([0, 150].map(dl => pogoFx('fx_star_ring_thin.png', {x: p.x, y: p.y, w: S, mask: 1, color: glow},
+    [{transform: T(0, 0, 'scale(.4)'), opacity: 0}, {transform: T(0, 0, 'scale(1)'), opacity: 1, offset: .35}, {transform: T(0, 0, 'scale(1.6)'), opacity: 0}], 520, dl)));
+}
+/* 맞은 포켓몬: 충격 무늬, 충격파, 타입 입자, 프레임 이펙트, 강하면 섬광 */
+function pogoHit(type, p, power){
+  const pg = POGO_TYPE[type] || POGO_TYPE.normal, cfg = FX[type] || FX.normal, glow = cfg.dim ? cfg.c[1] : cfg.c[0];
+  const S = Math.max(p.w, p.h), jobs = [];
+  jobs.push(pogoFx('impact03.png', {x: p.x, y: p.y, w: S * 1.1, mask: 1, color: '#ffffff'},
+    [{transform: T(0, 0, 'scale(.3) rotate(0)'), opacity: 1}, {transform: T(0, 0, `scale(${.9 + power * .3}) rotate(20deg)`), opacity: .9, offset: .4}, {transform: T(0, 0, `scale(${1 + power * .35}) rotate(25deg)`), opacity: 0}], 360));
+  jobs.push(pogoFx('shock_wave_toon.png', {x: p.x, y: p.y, w: S, mask: 1, color: glow},
+    [{transform: T(0, 0, 'scale(.2)'), opacity: .9}, {transform: T(0, 0, `scale(${1.4 + power * .6})`), opacity: 0}], 460, 40, 'ease-out'));
+  for(let i = 0, n = Math.round(9 * power); i < n; i++){
+    const a = rnd(0, Math.PI * 2), dist = rnd(40, 95) * power, d = pogoPart(pg, pick(cfg.c.concat(['#ffffff'])), p.x, p.y, rnd(16, 30)), spin = rnd(-200, 200);
+    jobs.push(fly(d, [{transform: T(0, 0, 'scale(.3)'), opacity: 1}, {transform: T(Math.cos(a) * dist, Math.sin(a) * dist, `scale(1) rotate(${spin}deg)`), opacity: 1, offset: .6},
+      {transform: T(Math.cos(a) * dist * 1.2, Math.sin(a) * dist * 1.2 + 14, `scale(.5) rotate(${spin * 1.3}deg)`), opacity: 0}], 560, i * 14));
+  }
+  if(pg.fb){
+    const d = pogoTex(document.getElementById('fx'), pg.fb[0], {x: p.x, y: p.y - S * .1, w: S * 1.3, mask: pg.fb[4], color: pick(cfg.c), grid: [pg.fb[1], pg.fb[2]], cell: [0, 0]});
+    const go = (el, fr, o) => el.animate(fr, Object.assign({fill: 'both'}, o)).finished.catch(() => {});
+    pogoFlip(d, pg.fb, 480, go);
+    jobs.push(fly(d, [{opacity: 0}, {opacity: 1, offset: .1}, {opacity: 1, offset: .75}, {opacity: 0}], 520));
+  }
+  if(power > 1.2) jobs.push(pogoFx('FlashSpike.png', {x: p.x, y: p.y, w: S * 1.8, mask: 1, color: '#ffffff', blend: 'screen'},
+    [{transform: T(0, 0, 'scale(.3)'), opacity: 0}, {transform: T(0, 0, 'scale(1)'), opacity: 1, offset: .2}, {transform: T(0, 0, 'scale(1.3)'), opacity: 0}], 420));
+  return Promise.all(jobs);
+}
+
 /* 대회 우승 기술: 화면 전체를 덮는 컷인 (약 2초). 기술 효과 연출은 그 뒤에 평소대로. */
 async function cinematic(c, type, left){
   if(document.hidden) return;
@@ -2331,13 +2393,15 @@ async function playFx(fx, apply){
       el.style.opacity = 0; break;
     case 'move': {
       if(fx.cine) await cinematic(fx.cine, fx.t, side === 'you');
-      const a = pos(side), b = pos(other);
+      const a = pos(side), b = pos(other), pgo = pogoBattle();
+      if(pgo) pogoPrefetch();
       if(fx.c === 'physical'){
         const [dx, dy] = towards(side, 60);
         await anim(el, [{transform:'translate(0,0)'},{transform:`translate(${-dx*.25}px,${-dy*.25}px)`,offset:.25},{transform:`translate(${dx}px,${dy}px)`,offset:.6},{transform:'translate(0,0)'}], {duration: 340, easing: 'ease-in-out'});
       }else if(fx.c === 'special'){
         const glow = part(a.x, a.y, 'ring', cfg.c[0], 70);
         await Promise.all([
+          pgo ? pogoCharge(fx.t, a) : null,
           fly(glow, [{transform:T(0,0,'scale(1.6)'),opacity:0},{transform:T(0,0,'scale(.3)'),opacity:1}], 260, 0, 'ease-in'),
           anim(el, [{filter:'brightness(1)'},{filter:'brightness(1.9)'},{filter:'brightness(1)'}], {duration: 260})]);
         const jobs = [];
@@ -2345,6 +2409,7 @@ async function playFx(fx, apply){
           const s = i === 0 ? 28 : rnd(10, 18), d = part(a.x, a.y, cfg.shape === 'ring' || cfg.shape === 'line' ? 'round' : cfg.shape, pick(cfg.c), s);
           jobs.push(fly(d, [{transform:T(0,0,'scale(.6)'),opacity:1},{transform:T(b.x-a.x+rnd(-8,8),b.y-a.y+rnd(-8,8),'scale(1.1) rotate(300deg)'),opacity:1,offset:.9},{transform:T(b.x-a.x,b.y-a.y,'scale(1.8)'),opacity:0}], 330, i * 45, 'ease-in'));
         }
+        if(pgo) jobs.push(pogoShot(fx.t, a, b));
         await Promise.all(jobs);
       }else{
         const target = fx.self ? a : b;
@@ -2356,7 +2421,7 @@ async function playFx(fx, apply){
           }
           await Promise.all(jobs);
         }
-        const jobs2 = [];
+        const jobs2 = pgo ? [pogoAura(fx.t, target)] : [];
         for(let i = 0; i < 2; i++){
           const d = part(target.x, target.y, 'ring', cfg.c[i % cfg.c.length], 70);
           jobs2.push(fly(d, [{transform:T(0,0,'scale(.3)'),opacity:1},{transform:T(0,0,'scale(1.9)'),opacity:0}], 460, i * 140));
@@ -2368,6 +2433,7 @@ async function playFx(fx, apply){
     case 'hit': {
       const p = pos(side), strong = fx.eff > 1, weak = fx.eff < 1, big = strong || fx.crit || fx.ohko;
       const jobs = [motion(cfg, p, strong ? 1.5 : weak ? .6 : 1), motion({c:['#ffffff'], shape:'star', mo:'burst'}, p, .35)];
+      if(pogoBattle()){ pogoPrefetch(); jobs.push(pogoHit(fx.t, p, strong ? 1.5 : weak ? .6 : big ? 1.3 : 1)); }
       if(cfg.dim) jobs.push(flash('#1a1030', 420, .45));
       if(big){ jobs.push(flash('#ffffff', 240, fx.ohko ? .9 : .6), shake(document.getElementById('field'), fx.ohko ? 12 : 7, 360)); }
       jobs.push(shake(el, strong ? 12 : weak ? 4 : 8, 360));
