@@ -29,6 +29,7 @@ Routes:
     GET  /api/tour       대회: 지금 대회(모집·진행·결과), 지난 대회 상위, 내 대회 기록
     POST /api/tour/join  대회 참가 {name} (8명이 되면 시작)
     POST /api/tour/leave 모집 중인 대회에서 빠지기
+    POST /api/tour/cine  우승 기술 고르기 {id, mon, slug} (결승 3마리 중 하나의 기술, 대회마다 한 번)
     GET  /rs/{key}       참가자가 보낸 스프라이트
 """
 
@@ -599,13 +600,17 @@ def _with_evs(team, uid: str):
         bonds = records.bonds(uid) if uid else {}
     except Exception:  # noqa: BLE001
         bonds = {}
+    try:
+        cines = records.cinematics(uid) if uid else {}
+    except Exception:  # noqa: BLE001
+        cines = {}
     out = []
     for r in team:
         if not isinstance(r, dict):
             continue
         key = str(r.get("uid") or "")[:64]
-        r = {k: v for k, v in r.items() if k not in ("evs", "ey", "key", "bond")}
-        out.append(dict(r, key=key, evs=saved.get(key, {}), bond=bonds.get(key, 0)))
+        r = {k: v for k, v in r.items() if k not in ("evs", "ey", "key", "bond", "cine")}
+        out.append(dict(r, key=key, evs=saved.get(key, {}), bond=bonds.get(key, 0), cine=cines.get(key, {})))
     return out
 
 
@@ -728,7 +733,48 @@ def tour_state(request: Request) -> dict:
     except Exception as e:  # noqa: BLE001
         logger.warning("tokemon-battle: 대회 기록 조회 실패: {}", e)
         summary = {"recent": [], "me": {}, "champions": []}
-    return {"tour": tournament.view(t, uid), **summary}
+    return {"tour": tournament.view(t, uid), **summary, "cups": _cups(uid)}
+
+
+def _cups(uid: str) -> list[dict]:
+    """내 대회 우승 보상: 결승 3마리와 고른 우승 기술 (최근 것 먼저)"""
+    try:
+        rows = records.champions(uid)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("tokemon-battle: 우승 기록 조회 실패: {}", e)
+        return []
+    return [
+        {
+            "id": r["id"],
+            "when": str(r["created_at"])[:10],
+            "mons": [
+                dict(m, moves=[dict(mv, type=engine.move_data(mv["slug"])["type"] or "normal") for mv in m["moves"]])
+                for m in r["mons"]
+            ],
+            "mon": r.get("mon"),
+            "slug": r.get("slug"),
+            "label": records.cine_label(r),
+        }
+        for r in reversed(rows)
+    ]
+
+
+@app.post("/api/tour/cine")
+async def tour_cine(request: Request) -> dict:
+    """우승 기술 고르기 {id, mon, slug}. 대회마다 한 번."""
+    body = await _body(request)
+    uid = _uid(request)
+    try:
+        await run_in_threadpool(
+            records.pick_champion,
+            uid,
+            int(body.get("id") or 0),
+            str(body.get("mon") or ""),
+            str(body.get("slug") or ""),
+        )
+    except ValueError as e:
+        raise Fail(str(e)) from e
+    return {"cups": await run_in_threadpool(_cups, uid)}
 
 
 @app.post("/api/tour/join")

@@ -7,6 +7,8 @@
 - 방이 열리고 NO_SHOW 초 안에 안 들어오면: 온 사람 부전승, 둘 다 안 오면 레이팅 높은 쪽이 올라간다.
 - 무승부면 같은 두 사람이 새 방에서 다시 한다.
 - 순위: 우승 1, 준우승 2, 준결승 탈락 3(공동), 8강 탈락 5(공동). 경기·순위는 records 로 남긴다.
+- 우승 보상: 결승에서 고른 3마리(기술 포함)를 남기고, 우승자가 그중 한 마리의 기술 하나를 우승 기술로 고른다.
+  그 포켓몬이 그 기술을 대전에서 처음 쓸 때 시네마틱 연출이 나온다 (records.cinematics).
 """
 
 from __future__ import annotations
@@ -139,6 +141,32 @@ def _open_room(t: dict, m: dict) -> None:
     m["code"], m["opened"], m["games"] = code, time.time(), m["games"] + 1
 
 
+def champ_mons(room, seat: int) -> list[dict]:
+    """결승을 이긴 쪽이 고른 3마리 (못 골랐으면 데려온 포켓몬 앞쪽). 기술은 그 경기 때 든 것."""
+    p = room.players[seat]
+    mons = p.get("team") or p.get("roster") or []
+    return [
+        {
+            "key": m.get("key", ""),
+            "id": m.get("id"),
+            "name": m.get("name", ""),
+            "shiny": bool(m.get("shiny")),
+            "types": m.get("types", []),
+            "moves": [{"slug": mv["slug"], "name": mv["name"]} for mv in m.get("moves", [])],
+        }
+        for m in mons[: engine.BATTLE_SIZE]
+        if m.get("key")
+    ]
+
+
+def _won(t: dict, m: dict, room) -> None:
+    """경기 방에서 승부가 났다. 결승이면 우승자의 포켓몬을 남긴다."""
+    seat = room.winner
+    if len(t["rounds"][-1]["matches"]) == 1:
+        t["champ_mons"] = champ_mons(room, seat)
+    _decide(t, m, room.players[seat].get("uid", ""), "battle")
+
+
 def _decide(t: dict, m: dict, winner: str, reason: str) -> None:
     m["winner"], m["reason"] = winner, reason
     try:
@@ -195,6 +223,10 @@ def _finish(t: dict) -> None:
         records.add_tour_results(rows)
     except Exception as e:  # noqa: BLE001
         logger.error("tokemon-battle: 대회 순위 저장 실패 {}: {}", t["id"], e)
+    try:
+        records.add_champion(t["id"], final["winner"], t.get("champ_mons") or [])
+    except Exception as e:  # noqa: BLE001
+        logger.error("tokemon-battle: 대회 우승 포켓몬 저장 실패 {}: {}", t["id"], e)
     logger.info("tokemon-battle: 대회 {} 우승 {}", t["id"], final["winner"])
 
 
@@ -217,7 +249,7 @@ def report(room) -> None:
         if room.winner in (None, "draw"):
             _open_room(t, m)  # 재경기
         else:
-            _decide(t, m, room.players[room.winner].get("uid", ""), "battle")
+            _won(t, m, room)
         _save(t)
 
 
@@ -241,12 +273,14 @@ def tick() -> dict | None:
                 if room.winner in (None, "draw"):
                     _open_room(t, m)
                 else:
-                    _decide(t, m, room.players[room.winner].get("uid", ""), "battle")
+                    _won(t, m, room)
                 changed = True
             elif room.phase == "waiting" and now - m["opened"] >= NO_SHOW:
                 here = [p.get("uid") for p in room.players]
                 if len(here) == 1:
                     win = here[0]
+                    if len(t["rounds"][-1]["matches"]) == 1:
+                        t["champ_mons"] = champ_mons(room, 0)  # 결승 부전승: 데려온 포켓몬 앞 3마리
                 else:
                     win = max((m["a"], m["b"]), key=lambda u: (rating.get(u, 0), u == m["a"]))
                 store.delete(m["code"])

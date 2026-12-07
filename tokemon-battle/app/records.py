@@ -11,6 +11,8 @@ playdb 테이블 (테이블 생성 API 로 한 번 만든다. README 참고)
   kind: visit(하루 한 번) / pvp·gym·training(대전 시작, ref = 방 코드)
 - tour_matches(id, created_at, tid, round, p1, p2, winner, reason, room)   대회 경기 (reason: battle / noshow, created_at 은 KST)
 - tour_results(id, created_at, tid, uid, place, rating, wins)              대회 최종 순위 (place 1·2·3·5)
+- champions(id, created_at, tid, uid, mons, mon, slug, picked_at)          대회 우승: 결승에서 고른 3마리(mons, JSON)와
+  우승자가 고른 우승 기술 (mon = 포켓몬 고유 id, slug = 기술). 고르기 전에는 mon·slug 가 NULL
 - bonds(id, uid, mon, battles, updated_at)   포켓몬별 함께 나간 대전 수 (mon = PokeTokenBar 도감 id)
 
 승패·상대전적·레이팅·순위는 matches 만 보고 계산한다. 따로 세는 숫자가 없어서 어긋날 일이 없다.
@@ -143,6 +145,27 @@ class PlaydbRecords:
             for r in rows:
                 pdb.insert_row("tour_results", dict(r, created_at=now))
 
+    def add_champion(self, row: dict) -> None:
+        with self._client() as pdb:
+            pdb.insert_row(
+                "champions", dict(row, mons=json.dumps(row["mons"], ensure_ascii=False), created_at=_kst_now())
+            )
+
+    def champions(self, uid: str) -> list[dict]:
+        with self._client() as pdb:
+            rows = pdb.query(
+                "SELECT id, tid, created_at, mons, mon, slug FROM champions WHERE uid = %s ORDER BY id LIMIT 200", [uid]
+            ).records
+        return [dict(r, created_at=str(r["created_at"]), mons=json.loads(r["mons"] or "[]")) for r in rows]
+
+    def pick_champion(self, uid: str, cid: int, mon: str, slug: str) -> bool:
+        with self._client() as pdb:
+            n = pdb.query(
+                "UPDATE champions SET mon = %s, slug = %s, picked_at = %s WHERE id = %s AND uid = %s AND mon IS NULL",
+                [mon, slug, _kst_now(), cid, uid],
+            )
+        return bool(n.affected_rows)
+
     def tour_results(self) -> list[dict]:
         with self._client() as pdb:
             rows = pdb.query(
@@ -228,6 +251,27 @@ class KVRecords:
 
     def tour_results(self) -> list[dict]:
         return self._get(self.T_KEY, [])
+
+    C_KEY = store.PREFIX + "rec:champions"
+
+    def add_champion(self, row: dict) -> None:
+        with store.backend().lock(store.PREFIX + "lock:rec"):
+            allc = self._get(self.C_KEY, [])
+            allc.append(dict(row, id=len(allc) + 1, created_at=_kst_now(), mon=None, slug=None))
+            store.backend().set(self.C_KEY, json.dumps(allc, ensure_ascii=False).encode(), KV_TTL)
+
+    def champions(self, uid: str) -> list[dict]:
+        return [r for r in self._get(self.C_KEY, []) if r["uid"] == uid]
+
+    def pick_champion(self, uid: str, cid: int, mon: str, slug: str) -> bool:
+        with store.backend().lock(store.PREFIX + "lock:rec"):
+            allc = self._get(self.C_KEY, [])
+            r = next((r for r in allc if r["id"] == cid and r["uid"] == uid and not r.get("mon")), None)
+            if not r:
+                return False
+            r["mon"], r["slug"] = mon, slug
+            store.backend().set(self.C_KEY, json.dumps(allc, ensure_ascii=False).encode(), KV_TTL)
+            return True
 
 
 def backend():
@@ -579,3 +623,43 @@ def tour_summary(uid: str, limit: int = 5) -> dict:
             hall[r["uid"]] = hall.get(r["uid"], 0) + 1
     champs = sorted(hall.items(), key=lambda kv: -kv[1])[:10]
     return {"recent": recent, "me": me, "champions": [{"name": name_of(u), "n": n, "me": u == uid} for u, n in champs]}
+
+
+# ----------------------------------------------------------------------------
+# 대회 우승 기술 (시네마틱)
+# ----------------------------------------------------------------------------
+def add_champion(tid: str, uid: str, mons: list[dict]) -> None:
+    if uid and mons:
+        backend().add_champion({"tid": tid, "uid": uid, "mons": mons})
+
+
+def champions(uid: str) -> list[dict]:
+    """내 대회 우승 기록. 고르기 전(mon 없음)과 고른 것 모두"""
+    return backend().champions(uid) if uid else []
+
+
+def pick_champion(uid: str, cid: int, mon: str, slug: str) -> None:
+    """우승 기술 고르기: 그 대회 결승의 3마리 중 하나와, 그 포켓몬이 결승 때 든 기술 중 하나. 한 번만."""
+    row = next((r for r in champions(uid) if int(r["id"]) == int(cid)), None)
+    if row is None:
+        raise ValueError("우승 기록을 찾지 못했어요.")
+    if row.get("mon"):
+        raise ValueError("이 대회의 우승 기술은 이미 골랐어요.")
+    m = next((m for m in row["mons"] if m.get("key") == mon), None)
+    if m is None or slug not in [x.get("slug") for x in m.get("moves", [])]:
+        raise ValueError("결승에서 고른 포켓몬과 그때 든 기술 중에서 골라 주세요.")
+    if not backend().pick_champion(uid, int(cid), mon, slug):
+        raise ValueError("이 대회의 우승 기술은 이미 골랐어요.")
+
+
+def cine_label(row: dict) -> str:
+    return "대회 우승 · " + str(row.get("created_at", ""))[:10].replace("-", ".")
+
+
+def cinematics(uid: str) -> dict[str, dict[str, str]]:
+    """포켓몬 고유 id -> {기술 slug: 연출 문구}. 대전에 들어갈 때 포켓몬에 붙인다."""
+    out: dict[str, dict[str, str]] = {}
+    for r in champions(uid):
+        if r.get("mon") and r.get("slug"):
+            out.setdefault(r["mon"], {})[r["slug"]] = cine_label(r)
+    return out
