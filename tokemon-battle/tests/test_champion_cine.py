@@ -110,7 +110,7 @@ def test_admin_can_turn_cinematics_off(env):
     _win_tournament(c, tour)
     cid = records.champions(USERS[0])[0]["id"]
     h0 = {"x-user": USERS[0]}
-    assert c.get("/api/tour", headers=h0).json()["features"] == {"cine": True}
+    assert c.get("/api/tour", headers=h0).json()["features"]["cine"] is True
     # 관리자가 아니면 못 바꾼다
     assert c.post("/api/admin/feature", json={"name": "cine", "on": False}, headers=h0).status_code == 403
     records.backend().set_flag("admins", "boss@x")
@@ -119,9 +119,9 @@ def test_admin_can_turn_cinematics_off(env):
     assert c.get("/api/tour", headers=boss).json()["admin"] is True
     assert c.get("/api/tour", headers=h0).json()["admin"] is False
     r = c.post("/api/admin/feature", json={"name": "cine", "on": False}, headers=boss)
-    assert r.status_code == 200 and r.json()["features"] == {"cine": False}
+    assert r.status_code == 200 and r.json()["features"]["cine"] is False
     s = c.get("/api/tour", headers=h0).json()
-    assert s["cups"] == [] and s["features"] == {"cine": False}
+    assert s["cups"] == [] and s["features"]["cine"] is False
     bad = c.post("/api/tour/cine", json={"id": cid, "mon": "k-M3", "slug": "tackle"}, headers=h0)
     assert bad.status_code == 400
     # 꺼져 있으면 대전에 연출을 붙이지 않는다 (기록은 그대로)
@@ -133,3 +133,12 @@ def test_admin_can_turn_cinematics_off(env):
     c.post("/api/admin/feature", json={"name": "cine", "on": True}, headers=boss)
     assert c.get("/api/tour", headers=h0).json()["cups"][0]["slug"] == "thunderbolt"
     assert c.post("/api/admin/feature", json={"name": "nope", "on": True}, headers=boss).status_code == 400
+
+
+def test_pogo_switch_defaults_on(env):
+    c, _, records, _ = env
+    assert c.get("/api/tour", headers={"x-user": "a@x"}).json()["features"] == {"cine": True, "pogo": True}
+    records.backend().set_flag("admins", "boss@x")
+    records._invalidate()
+    r = c.post("/api/admin/feature", json={"name": "pogo", "on": False}, headers={"x-user": "boss@x"})
+    assert r.json()["features"] == {"cine": True, "pogo": False}
