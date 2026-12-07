@@ -1335,7 +1335,7 @@ function renderSetup(){
     <div class="block">
       <div class="pickhead"><h2>스타팅 ${picks.length}/${max}</h2>${picks.length ? '<button id="clearpicks">전부 선택 해제</button>' : ''}</div>
       <div class="slots" role="list" aria-label="스타팅">${slotsHTML()}</div>
-      <p class="sub">대전과 연습 모드에 이 ${max}마리를 데려가요. 위 칸을 누르면 빠져서 빈칸이 되고, 아래 목록에서 누르면 첫 빈칸에 들어가요. 칸 순서가 데려가는 순서이고, 이 브라우저에 기억해요.
+      <p class="sub">대전과 연습 모드에 이 ${max}마리를 데려가요. 선택한 카드를 다시 누르거나 위 스타팅 칸을 누르면 빠져요. 선택하지 않은 카드를 누르면 첫 빈칸에 들어가요. 칸 순서가 데려가는 순서이고, 이 브라우저에 기억해요.
         ${me.mons.length < BRING_MAX && me.mons.length >= BRING_MIN ? `(포켓몬이 ${me.mons.length}마리라 가진 만큼 데려가요)` : ''}</p>
       ${me.mons.length && me.mons.length < BRING_MIN ? `<p class="note">포켓몬이 ${BRING_MIN}마리 이상 있어야 대전할 수 있어요. 지금은 ${me.mons.length}마리예요.</p>` : ''}
       ${me.mons.length ? `${toolsHTML()}${hiddenPicks ? `<p class="sub">고른 포켓몬 중 ${hiddenPicks}마리가 필터로 가려져 있어요.</p>` : ''}<div class="grid">${cards}<div id="detail">${detailHTML()}</div></div>` : `<p class="note">출전할 수 있는 포켓몬이 없어요. PokeTokenBar에서 먼저 포켓몬을 모아 주세요.</p>`}
@@ -1391,7 +1391,6 @@ function renderSetup(){
   if(tab === 'tour' && !tourData) loadTour();
 }
 function bindCards(){
-  const max = bringN();
   app.querySelectorAll('.card .star').forEach(st2 => {
     const go = e => { e.stopPropagation(); e.preventDefault(); toggleFav(+st2.dataset.fav); refreshGrid(); };
     st2.onclick = go;
@@ -1410,10 +1409,13 @@ function bindCards(){
   app.querySelectorAll('.card').forEach(b => b.onclick = () => {
     const i = +b.dataset.i;
     let msg = '';
-    if(!slots.includes(i)){  // 스타팅에 없으면 첫 빈칸으로. 빼는 건 위 스타팅 칸에서
+    const selectedSlot = slots.indexOf(i);
+    if(selectedSlot >= 0){
+      slots[selectedSlot] = null; savePicks();
+    }else{  // 스타팅에 없으면 첫 빈칸으로
       const hole = slots.indexOf(null);
       if(hole >= 0){ slots[hole] = i; savePicks(); }
-      else msg = '스타팅에 빈칸이 없어요. 위 스타팅에서 뺄 포켓몬을 먼저 눌러 주세요.';
+      else msg = '스타팅에 빈칸이 없어요. 선택한 카드나 위 스타팅 칸에서 뺄 포켓몬을 먼저 눌러 주세요.';
     }
     if(focusIdx !== i){ detailEdit = false; detailDraft = null; }  // 다른 포켓몬이면 기술 고르기는 저장하지 않고 닫는다
     focusIdx = i;  // 마지막에 누른 포켓몬을 상세로 보여 준다
