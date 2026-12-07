@@ -200,8 +200,11 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .mvpick .hd b{font-size:14px}
 .mvpick .hd span{display:flex;gap:6px}
 .mvpick .hd button{font-size:12px;padding:4px 8px}
-.mvpick .ls{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
-.mvpick .ls button{display:flex;justify-content:space-between;gap:6px;font-size:12px;font-weight:400;padding:6px 8px;border-radius:8px;text-align:left}
+.mvpick .ls{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px}
+.mvpick .ls button{display:flex;flex-direction:column;align-items:stretch;gap:3px;font-size:12px;font-weight:400;padding:6px 8px;border-radius:8px;text-align:left}
+.mvpick .ls .r1{display:flex;justify-content:space-between;gap:6px}
+.mvpick .ls .mi{font-size:11px;color:var(--soft);font-weight:400;line-height:1.35}
+.mvpick .ls .mi b{font-weight:700}
 .mvpick .ls button.on{border-color:var(--line);box-shadow:2px 2px 0 var(--line);font-weight:800}
 .mvpick .ls small{color:var(--soft);white-space:nowrap}
 .selbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
@@ -1090,15 +1093,54 @@ async function loadPool(m){
   for(const d of poolCache[k]) if(!moveInfo[d.slug]) moveInfo[d.slug] = d;
   return poolCache[k];
 }
+/* 기술 고르기 한 칸: 이름, 위력/분류, PP·명중, 효과가 굉장한 타입 */
+function strongAgainst(mv){
+  if(!mv.power || mv.cls === 'status' || !GAME) return [];
+  return Object.keys(TYPE).filter(t => effOn(mv.type, [t]) > 1);
+}
+function mvRowHTML(mv, on, attr){
+  const good = strongAgainst(mv), tn = t => (TYPE[t] || [t])[0];
+  const info = mv.cls === 'status' ? '변화 기술 · 상성 상관없음' : good.length ? `효과 굉장: <b>${good.map(tn).join('·')}</b>` : '효과가 굉장한 타입 없음';
+  return `<button ${attr}="${esc(mv.slug)}" class="${on ? 'on' : ''}" aria-pressed="${on}"
+    title="${esc(tn(mv.type))} · ${CLS[mv.cls] || ''}${mv.power ? ' · 위력 ' + mv.power : ''}${mv.acc ? ' · 명중 ' + mv.acc : ''}">
+    <span class="r1"><span><span style="color:${(TYPE[mv.type] || [])[1] || 'inherit'}">●</span> ${esc(mv.name)}</span>
+      <small>${mv.power ? '위력 ' + mv.power : CLS[mv.cls] || ''} · ${mv.lv ? 'Lv.' + mv.lv : '지금'}</small></span>
+    <span class="mi">${esc(tn(mv.type))} ${CLS[mv.cls] || ''} · PP ${mv.pp || '-'} · ${mv.acc ? '명중 ' + mv.acc : '반드시 명중'}</span>
+    <span class="mi">${info}</span></button>`;
+}
+/* 추천 기술: 기대 위력(위력×자속×명중×연속기×능력치)이 큰 순으로 고르되, 이미 고른 기술과 겹치는 타입은 깎고
+   새로 효과가 굉장해지는 타입이 많으면 더 준다. 공격 기술이 모자라면 변화 기술로 채운다. */
+const MV_WEAK = {'self-destruct': .3, explosion: .3, 'hyper-beam': .6, 'giga-impact': .6, 'solar-beam': .7, 'sky-attack': .7, 'skull-bash': .7, 'razor-wind': .7, 'focus-punch': .6, 'dream-eater': .5, 'last-resort': .5};
+function autoPickMoves(pool, types, stats){
+  const need = needMoves(pool), atk = (stats && stats.atk) || 1, spa = (stats && stats.spa) || 1, top = Math.max(atk, spa);
+  const base = mv => {
+    if(mv.cls === 'status' || !mv.power) return 0;
+    const hits = mv.minHits ? (mv.minHits + (mv.maxHits || mv.minHits)) / 2 : 1;
+    return mv.power * hits * ((types || []).includes(mv.type) ? 1.5 : 1) * ((mv.acc || 100) / 100)
+      * ((mv.cls === 'physical' ? atk : spa) / top) * (MV_WEAK[mv.slug] || 1) * (mv.prio > 0 ? 1.1 : 1) * (mv.drain < 0 ? .85 : 1);  // 반동 기술은 조금 깎는다
+  };
+  const picked = [], covered = new Set(), usedTypes = new Set();
+  const left = pool.filter(mv => base(mv) > 0);
+  while(picked.length < need && left.length){
+    let best = -1, bestScore = -1;
+    left.forEach((mv, i) => {
+      const fresh = strongAgainst(mv).filter(t => !covered.has(t)).length;
+      const sc = base(mv) * (usedTypes.has(mv.type) ? .55 : 1) * (1 + .08 * fresh);
+      if(sc > bestScore){ bestScore = sc; best = i; }
+    });
+    const mv = left.splice(best, 1)[0];
+    picked.push(mv.slug); usedTypes.add(mv.type); strongAgainst(mv).forEach(t => covered.add(t));
+  }
+  for(const mv of pool) if(picked.length < need && !picked.includes(mv.slug)) picked.push(mv.slug);  // 변화 기술로 채움 (목록 순)
+  return picked;
+}
 function detailPickerHTML(m){
   const pool = poolCache[keyOf(m)];
   if(!pool) return '<p class="sub">기술 후보를 불러오는 중…</p>';
   const cur = detailDraft || [], need = needMoves(pool);
   return `<div class="mvpick" id="dmvpick" style="margin-bottom:8px"><div class="hd"><b>${cur.length}/${need} · 다음 대전에 가져갈 기술</b>
-    <span><button id="mvsave" class="primary" ${cur.length === need ? '' : 'disabled'}>저장</button></span></div>
-    <div class="ls">${pool.map(mv => `<button data-dslug="${esc(mv.slug)}" class="${cur.includes(mv.slug) ? 'on' : ''}" aria-pressed="${cur.includes(mv.slug)}">
-      <span><span style="color:${(TYPE[mv.type] || [])[1] || 'inherit'}">●</span> ${esc(mv.name)}</span>
-      <small>${mv.power ? '위력 ' + mv.power : CLS[mv.cls] || ''} · ${mv.lv ? 'Lv.' + mv.lv : '지금'}</small></button>`).join('')}</div>
+    <span><button id="mvauto" title="기대 위력이 크고 상성이 겹치지 않는 기술로 골라요">추천 기술 자동 선택</button><button id="mvsave" class="primary" ${cur.length === need ? '' : 'disabled'}>저장</button></span></div>
+    <div class="ls">${pool.map(mv => mvRowHTML(mv, cur.includes(mv.slug), 'data-dslug')).join('')}</div>
     <p class="sub" style="margin:6px 0 0">지금 기술과 Lv.${m.level}까지 배우는 기술 중 ${need}개를 골라야 저장돼요. 누르면 선택, 다시 누르면 해제. 팀 공개 화면에서 이 기술이 미리 골라져 있어요.</p></div>`;
 }
 function bindDetailMoves(m){
@@ -1116,6 +1158,11 @@ function bindDetailMoves(m){
     const same = cur.length === (m.moves || []).length && cur.every((x, k) => x === m.moves[k].slug);
     rememberMoves({key: keyOf(m)}, same ? null : cur);
     detailEdit = false; detailDraft = null; setErr(''); refreshGrid();
+  };
+  const au = document.getElementById('mvauto');
+  if(au) au.onclick = () => {
+    const pool = poolCache[keyOf(m)]; if(!pool) return;
+    detailDraft = autoPickMoves(pool, m.types, calcStats(m).stats); setErr(''); refreshGrid();
   };
   const rs = document.getElementById('mvreset');
   if(rs) rs.onclick = () => { rememberMoves({key: keyOf(m)}, null); detailEdit = false; detailDraft = null; refreshGrid(); };
@@ -1767,14 +1814,10 @@ function chosenMoves(m, i){
 }
 function movePickerHTML(m, i){
   const cur = selDraft || [], need = needMoves(m.pool);
-  const cls = {physical: '물리', special: '특수', status: '변화'};
   return `<div class="mvpick" id="mvpick" role="group" aria-label="${esc(m.name)} 기술 고르기">
     <div class="hd"><b>${esc(m.name)} 기술 고르기 ${cur.length}/${need}</b>
-      <span><button data-save class="primary" ${cur.length === need ? '' : 'disabled'}>저장</button><button data-reset ${selMoves[i] ? '' : 'disabled'}>지금 기술로</button><button data-close>취소</button></span></div>
-    <div class="ls">${m.pool.map(mv => `<button data-slug="${esc(mv.slug)}" class="${cur.includes(mv.slug) ? 'on' : ''}" aria-pressed="${cur.includes(mv.slug)}"
-      title="${esc((TYPE[mv.type] || [mv.type])[0])} · ${cls[mv.cls] || ''}${mv.power ? ' · 위력 ' + mv.power : ''}${mv.acc ? ' · 명중 ' + mv.acc : ''}">
-      <span><span style="color:${(TYPE[mv.type] || [])[1] || 'inherit'}">●</span> ${esc(mv.name)}</span>
-      <small>${mv.power ? '위력 ' + mv.power : cls[mv.cls] || ''} · ${mv.lv ? 'Lv.' + mv.lv : '지금'}</small></button>`).join('')}</div>
+      <span><button data-auto title="기대 위력이 크고 상성이 겹치지 않는 기술로 골라요">추천 기술 자동 선택</button><button data-save class="primary" ${cur.length === need ? '' : 'disabled'}>저장</button><button data-reset ${selMoves[i] ? '' : 'disabled'}>지금 기술로</button><button data-close>취소</button></span></div>
+    <div class="ls">${m.pool.map(mv => mvRowHTML(mv, cur.includes(mv.slug), 'data-slug')).join('')}</div>
     <p class="sub" style="margin:6px 0 0">${need}개를 골라야 저장돼요. 누르면 선택, 다시 누르면 해제.</p></div>`;
 }
 function placeUnderRow(panel, i){
@@ -1860,6 +1903,7 @@ function renderSelect(){
       rememberMoves(mon, selMoves[selEdit] || null);
       selEdit = null; selDraft = null; setErr(''); renderSelect();
     };
+    mp.querySelector('[data-auto]').onclick = () => { selDraft = autoPickMoves(mon.pool, mon.types, mon.stats); setErr(''); renderSelect(); };
     mp.querySelector('[data-reset]').onclick = () => { delete selMoves[selEdit]; rememberMoves(mon, null); selEdit = null; selDraft = null; renderSelect(); };
     mp.querySelector('[data-close]').onclick = () => { selEdit = null; selDraft = null; setErr(''); renderSelect(); };
   }
