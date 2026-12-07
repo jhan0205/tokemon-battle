@@ -1009,7 +1009,7 @@ function moveEffects(d){
     fx.push(d.ailChance ? `${d.ailChance}% 확률로 ${a}` : `${a} 상태로 만듦`);
   }
   if(d.sc && d.sc.length){
-    const who = SELF_T.has(d.target) || d.cat === 'damage+raise' ? '자신' : '상대';
+    const who = SELF_T.has(d.target) || d.cat === 'damage+raise' || d.cat === 'damage-raise' ? '자신' : '상대';
     const parts = d.sc.map(([st, n]) => `${STAT_NAME[st] || st} ${sgn(n)}`).join(', ');
     fx.push(`${d.scChance ? d.scChance + '% 확률로 ' : ''}${who} ${parts}`);
   }
@@ -1107,7 +1107,22 @@ function mvRowHTML(mv, on, attr){
     <span class="r1"><span><svg class="move-dot" style="--move-type:${(TYPE[mv.type] || [])[1] || 'inherit'}" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5"/></svg> ${esc(mv.name)}</span>
       <small>${mv.power ? '위력 ' + mv.power : CLS[mv.cls] || ''} · ${mv.lv ? 'Lv.' + mv.lv : '지금'}</small></span>
     <span class="mi">${esc(tn(mv.type))} ${CLS[mv.cls] || ''} · PP ${mv.pp || '-'} · ${mv.acc ? '명중 ' + mv.acc : '반드시 명중'}</span>
+    <span class="mi">${esc(moveDesc(mv))}</span>
     <span class="mi">${info}</span></button>`;
+}
+/* 기술 설명 한 줄: 데미지가 있는지, 상태이상·능력치·회복 같은 추가 효과 (엔진이 처리하는 것 기준) */
+const AIL_OK = new Set(['paralysis', 'burn', 'poison', 'sleep', 'freeze', 'confusion']);
+const STATUS_SPECIAL = {protect: '이번 턴 상대 공격을 막음 (연속으로 쓰면 실패하기 쉬움)', rest: 'HP를 모두 회복하고 잠듦', transform: '상대 포켓몬으로 변신 (능력치·기술을 따라함)'};
+const statusWorks = mv => !!(STATUS_SPECIAL[mv.slug] || (mv.sc && mv.sc.length) || AIL_OK.has(mv.ail) || mv.heal > 0);
+function moveDesc(mv){
+  if(mv.cat === 'ohko') return '일격필살 · 맞으면 상대가 바로 기절 (명중이 낮음)';
+  const known = AIL_OK.has(mv.ail) ? mv : {...mv, ail: 'none'};  // 엔진이 처리하지 않는 상태이상(묶기 등)은 빼고 보여 준다
+  if(mv.cls !== 'status'){
+    const fx = moveEffects(known);
+    return `${mv.power ? '데미지를 줌' : '정해진 만큼 데미지를 줌'}${fx.length ? ' + ' + fx.join(', ') : ''}`;
+  }
+  if(!statusWorks(mv)) return '데미지 없음 · 이 게임에서는 아직 효과가 없어요';
+  return '데미지 없음 · ' + (STATUS_SPECIAL[mv.slug] || moveEffects(known).join(', '));
 }
 /* 추천 기술: 기대 위력(위력×자속×명중×연속기×능력치)이 큰 순으로 고르되, 이미 고른 기술과 겹치는 타입은 깎고
    새로 효과가 굉장해지는 타입이 많으면 더 준다. 공격 기술이 모자라면 변화 기술로 채운다. */
@@ -1132,7 +1147,8 @@ function autoPickMoves(pool, types, stats){
     const mv = left.splice(best, 1)[0];
     picked.push(mv.slug); usedTypes.add(mv.type); strongAgainst(mv).forEach(t => covered.add(t));
   }
-  for(const mv of pool) if(picked.length < need && !picked.includes(mv.slug)) picked.push(mv.slug);  // 변화 기술로 채움 (목록 순)
+  // 공격 기술이 모자라면 변화 기술로 채운다: 효과가 있는 것 먼저
+  for(const mv of [...pool].sort((a, b) => statusWorks(b) - statusWorks(a))) if(picked.length < need && !picked.includes(mv.slug)) picked.push(mv.slug);
   return picked;
 }
 function detailPickerHTML(m){

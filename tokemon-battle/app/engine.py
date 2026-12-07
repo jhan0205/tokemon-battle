@@ -184,7 +184,10 @@ def move_pool(pid, level, current):
     return out
 
 
-POOL_KEYS = ("type", "cls", "power", "acc", "pp", "prio", "minHits", "maxHits", "drain")
+POOL_KEYS = (
+    "type", "cls", "power", "acc", "pp", "prio", "minHits", "maxHits", "drain",
+    "cat", "target", "ail", "ailChance", "sc", "scChance", "heal", "flinch", "crit",
+)  # fmt: skip
 MOVES_LOCK = threading.Lock()
 FALLBACK = {
     "type": "normal",
