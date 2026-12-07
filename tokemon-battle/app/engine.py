@@ -447,6 +447,11 @@ def build_mon(raw, store):
     }
     # 연습에서는 레벨을 50 으로 맞추지만, 배운 기술은 원래 레벨 기준
     m["pool"] = move_pool(m["id"], clamp_int(raw.get("learnLevel"), 1, 100, level), moves)
+    # 저장해 둔 기술: 팀 공개 시간이 지나 자동으로 고를 때도 이 기술로 나간다
+    pref = raw.get("pref") if isinstance(raw.get("pref"), list) else []
+    pool_slugs = {mv["slug"] for mv in m["pool"]}
+    pref = [str(x) for x in pref[:4]]
+    m["pref"] = pref if pref and len(set(pref)) == len(pref) and all(x in pool_slugs for x in pref) else []
     fresh_volatile(m)
     return m
 
@@ -716,8 +721,13 @@ class Room(FX.MoveFx):
         with self.lock:
             if self.phase == "select" and self.deadline and time.time() >= self.deadline:
                 for seat, p in enumerate(self.players):
-                    if p["pick"] is None:  # 시간 안에 못 고르면 데려온 순서대로 앞의 마릿수만큼
-                        p["pick"] = list(range(self.pick_count(seat)))
+                    if p["pick"] is None:  # 시간 안에 못 고르면 데려온 순서대로 앞의 마릿수만큼, 저장한 기술로
+                        idx = list(range(self.pick_count(seat)))
+                        sets = self._check_moves(p, idx, [p["roster"][i].get("pref") or None for i in idx])
+                        for i, ms in zip(idx, sets):
+                            if ms is not None:
+                                p["roster"][i] = dict(p["roster"][i], moves=ms)
+                        p["pick"] = idx
                 self.v += 1
                 self._start_battle()
                 return
