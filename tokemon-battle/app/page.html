@@ -267,6 +267,35 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .bst small{color:var(--soft)}
 .bst button{font-size:12px;padding:2px 8px}
 .meb{font-weight:800}
+.cups{display:flex;flex-direction:column;gap:12px}
+.cup{border:2px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--panel)}
+.cup h3{margin:0 0 6px}
+.cupmons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.cupmon{display:flex;flex-direction:column;align-items:center;gap:6px;border:2px solid var(--hair);border-radius:10px;padding:8px;min-width:0}
+.cupmon img{width:84px;height:84px;object-fit:contain}
+.cupmon b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cupmon .mvs{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
+.cupmon .mvs button{font-size:12px;padding:3px 8px;border-width:1.5px}
+.cupmon .mvs button.on{background:var(--ink);color:var(--paper)}
+.cupact{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.cupdone{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.cupdone img{width:64px;height:64px;object-fit:contain}
+@media (max-width:640px){.cupmons{grid-template-columns:1fr}}
+/* 대회 우승 기술 시네마틱 */
+.cine{position:fixed;inset:0;z-index:50;pointer-events:none;overflow:hidden}
+.cine .dim{position:absolute;inset:0;background:rgba(8,6,18,.82)}
+.cine .lb{position:absolute;left:0;right:0;height:13vh;background:#000}
+.cine .lb.t{top:0}.cine .lb.b{bottom:0}
+.cine .band{position:absolute;left:-20%;right:-20%;top:50%;height:min(46vh,340px);transform:translateY(-50%) skewY(-8deg)}
+.cine .rays{position:absolute;left:50%;top:50%;width:160vmax;height:160vmax;margin:-80vmax 0 0 -80vmax;opacity:.35}
+.cine .art{position:absolute;top:50%;width:min(58vh,440px);height:min(58vh,440px);margin-top:calc(min(58vh,440px) / -2);object-fit:contain;filter:drop-shadow(0 0 22px rgba(255,255,255,.55))}
+.cine .art.l{left:4vw}.cine .art.r{right:4vw}
+.cine .txt{position:absolute;top:50%;display:flex;flex-direction:column;gap:6px;color:#fff;transform:translateY(-50%);max-width:52vw}
+.cine .txt.l{right:6vw;text-align:right;align-items:flex-end}.cine .txt.r{left:6vw;align-items:flex-start}
+.cine .lab{font-size:clamp(12px,2.2vw,16px);font-weight:800;letter-spacing:.12em;padding:3px 10px;border-radius:999px;background:#ffd23a;color:#1a1200}
+.cine .mv{font-size:clamp(34px,8vw,84px);font-weight:900;line-height:1.05;text-shadow:0 4px 0 rgba(0,0,0,.45),0 0 28px currentColor;word-break:keep-all}
+.cine .who{font-size:clamp(13px,2.4vw,18px);font-weight:700;opacity:.85}
+.cine .pt{position:absolute}
 @media (max-width:640px){.tplayers{grid-template-columns:repeat(2,minmax(0,1fr))}.bracket{grid-template-columns:1fr}}
 .room .mode{font-size:12px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--ink);color:var(--paper);white-space:nowrap}
 .todayrow{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
@@ -666,9 +695,56 @@ function tourHTML(){
       `<span class="${x.me ? 'meb' : ''}">${x.place}위 ${esc(x.name)}</span>`).join(' · ')}</span></div>`).join('') : '<p class="sub">아직 끝난 대회가 없어요.</p>';
   const champs = (tourData.champions || []).length ? `<table class="tbl"><thead><tr><th>트레이너</th><th class="n">우승</th></tr></thead><tbody>${
       tourData.champions.map(x => `<tr class="${x.me ? 'me' : ''}"><td>${esc(x.name)}</td><td class="n">${x.n}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">아직 우승자가 없어요.</p>';
-  return `${main}
+  return `${main}${cupsHTML()}
     <div class="block two"><div><h2>내 대회 기록</h2><p class="sub">${mine}</p><h2>지난 대회</h2><div class="rooms">${recent}</div></div>
       <div><h2>우승 횟수</h2>${champs}</div></div>`;
+}
+/* 우승 보상: 결승 3마리 중 한 마리의 기술 하나를 우승 기술로 (대회마다 한 번) */
+let cineDraft = null;
+const ART = (id, shiny) => `${SPRITE_CDN}/other/official-artwork/${shiny ? 'shiny/' : ''}${+id}.png`;
+const artImg = m => `<img src="${esc(ART(m.id, m.shiny))}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${SPRITE_CDN}/${+m.id}.png'">`;
+function cupsHTML(){
+  const cups = (tourData && tourData.cups) || [];
+  if(!cups.length) return '';
+  return `<div class="block box"><h2>우승 보상</h2><p class="sub">결승에서 함께한 3마리 중 한 마리의 기술 하나를 우승 기술로 정해요. 그 포켓몬이 대전에서 그 기술을 처음 쓸 때 특별 연출이 나오고, 상대와 관전자도 같이 봐요. 대회마다 한 번만 정할 수 있어요.</p>
+    <div class="cups">${cups.map(cupHTML).join('')}</div></div>`;
+}
+function cupHTML(c){
+  if(c.mon){
+    const m = c.mons.find(x => x.key === c.mon) || {}, mv = (m.moves || []).find(x => x.slug === c.slug) || {};
+    return `<div class="cup cupdone">${artImg(m)}<div style="flex:1"><h3>${esc(c.when)} 대회 우승</h3><p class="sub" style="margin:0">우승 기술: ${esc(m.name)}의 ${esc(mv.name)}</p></div>
+      <button data-cinepv="${c.id}">연출 보기</button></div>`;
+  }
+  const d = cineDraft && cineDraft.id === c.id ? cineDraft : null;
+  return `<div class="cup"><h3>${esc(c.when)} 대회 우승 · 우승 기술을 골라 주세요</h3>
+    <div class="cupmons">${c.mons.map(m => `<div class="cupmon">${artImg(m)}<b>${esc(m.name)}</b><div class="mvs">${m.moves.map(mv =>
+      `<button data-cid="${c.id}" data-key="${esc(m.key)}" data-slug="${esc(mv.slug)}" class="${d && d.key === m.key && d.slug === mv.slug ? 'on' : ''}">${esc(mv.name)}</button>`).join('')}</div></div>`).join('')}</div>
+    <div class="cupact">${d ? `<button data-cinepv="${c.id}">연출 미리보기</button><button class="primary" data-cinepick="${c.id}">이 기술로 정하기</button>`
+      : '<span class="sub" style="margin:0">기술을 누르면 연출을 미리 볼 수 있어요.</span>'}</div></div>`;
+}
+function cupChoice(id){
+  const c = ((tourData && tourData.cups) || []).find(x => x.id === id); if(!c) return null;
+  const key = c.mon || (cineDraft && cineDraft.id === id && cineDraft.key), slug = c.slug || (cineDraft && cineDraft.id === id && cineDraft.slug);
+  const m = c.mons.find(x => x.key === key), mv = m && m.moves.find(x => x.slug === slug);
+  return mv ? {c, m, mv} : null;
+}
+function bindCups(){
+  app.querySelectorAll('#tourbox [data-cid]').forEach(b => b.onclick = () => {
+    cineDraft = {id: +b.dataset.cid, key: b.dataset.key, slug: b.dataset.slug};
+    loadTour();
+  });
+  app.querySelectorAll('#tourbox [data-cinepv]').forEach(b => b.onclick = () => {
+    const x = cupChoice(+b.dataset.cinepv); if(!x) return;
+    cinematic({id: x.m.id, shiny: x.m.shiny, name: x.m.name, label: x.c.label, move: x.mv.name}, x.mv.type, true);
+  });
+  app.querySelectorAll('#tourbox [data-cinepick]').forEach(b => b.onclick = async () => {
+    const x = cupChoice(+b.dataset.cinepick); if(!x || tourBusy) return;
+    if(!confirm(`${x.m.name}의 ${x.mv.name}(으)로 정할까요? 한 번 정하면 바꿀 수 없어요.`)) return;
+    tourBusy = true; setErr('');
+    try{ const r = await call('/api/tour/cine', {id: x.c.id, mon: x.m.key, slug: x.mv.slug}); tourData.cups = r.cups; cineDraft = null; }
+    catch(e){ setErr(e.message); }
+    tourBusy = false; loadTour();
+  });
 }
 function bracketHTML(t){
   const P = i => t.players[i] || {name: '?', rating: 0};
@@ -699,6 +775,7 @@ function bindTour(){
   };
   app.querySelectorAll('[data-tourgo]').forEach(b => b.onclick = () => enter(false, b.dataset.tourgo, 'tour'));
   app.querySelectorAll('#tourbox [data-watch]').forEach(b => b.onclick = () => startWatching(b.dataset.watch));
+  bindCups();
 }
 
 /* ---------- 전적 ---------- */
@@ -2067,6 +2144,55 @@ function blink(el, n){
 }
 function towards(side, amt){ return side === 'you' ? [amt, -amt * .65] : [-amt, amt * .65]; }
 
+/* 대회 우승 기술: 화면 전체를 덮는 컷인 (약 2초). 기술 효과 연출은 그 뒤에 평소대로. */
+async function cinematic(c, type, left){
+  if(document.hidden) return;
+  const cfg = FX[type] || FX.normal, glow = cfg.dim ? cfg.c[1] : cfg.c[0], s = left ? 'l' : 'r';
+  const root = document.createElement('div');
+  root.className = 'cine'; root.setAttribute('aria-hidden', 'true');
+  const rays = Array.from({length: 18}, (_, i) => `<polygon points="0,0 ${50 * Math.cos(i / 9 * Math.PI)},${50 * Math.sin(i / 9 * Math.PI)} ${50 * Math.cos((i + .45) / 9 * Math.PI)},${50 * Math.sin((i + .45) / 9 * Math.PI)}" fill="${pick(cfg.c)}"/>`).join('');
+  root.innerHTML = `<div class="dim"></div>
+    <svg class="rays" viewBox="-50 -50 100 100">${rays}</svg>
+    <div class="band" style="background:linear-gradient(90deg,transparent,${cfg.c[0]} 15%,${cfg.c[1] || cfg.c[0]} 50%,${cfg.c[0]} 85%,transparent)"></div>
+    <img class="art ${s}" alt="">
+    <div class="txt ${s}"><span class="lab">${esc(c.label || '대회 우승')}</span><span class="mv" style="text-shadow:0 4px 0 rgba(0,0,0,.45),0 0 28px ${glow},0 0 6px ${glow}">${esc(c.move)}</span>${c.name ? `<span class="who">${esc(c.name)}</span>` : ''}</div>
+    <div class="lb t"></div><div class="lb b"></div>`;
+  const img = root.querySelector('.art');
+  img.onerror = () => { img.onerror = null; img.src = c.front || `${SPRITE_CDN}/${+c.id}.png`; };
+  img.src = ART(c.id, c.shiny);
+  document.body.appendChild(root);
+  await Promise.race([img.decode().catch(() => {}), timeout(700)]);
+  const q = sel => root.querySelector(sel), go = (el, fr, o) => el.animate(fr, Object.assign({fill: 'both'}, o)).finished.catch(() => {});
+  if(RM){  // 움직임 줄이기: 정지 화면만 잠깐
+    await timeout(1100); root.remove(); return;
+  }
+  const dir = left ? -1 : 1, D = 2000, r = img.getBoundingClientRect(), cx = r.left + r.width / 2, cy = innerHeight / 2;
+  const jobs = [
+    go(q('.dim'), [{opacity: 0}, {opacity: 1, offset: .1}, {opacity: 1, offset: .85}, {opacity: 0}], {duration: D}),
+    go(q('.lb.t'), [{transform: 'translateY(-100%)'}, {transform: 'translateY(0)', offset: .12}, {transform: 'translateY(0)', offset: .85}, {transform: 'translateY(-100%)'}], {duration: D}),
+    go(q('.lb.b'), [{transform: 'translateY(100%)'}, {transform: 'translateY(0)', offset: .12}, {transform: 'translateY(0)', offset: .85}, {transform: 'translateY(100%)'}], {duration: D}),
+    go(q('.rays'), [{transform: 'rotate(0) scale(.6)', opacity: 0}, {opacity: .35, offset: .25}, {opacity: .35, offset: .8}, {transform: 'rotate(40deg) scale(1)', opacity: 0}], {duration: D}),
+    go(q('.band'), [{transform: 'translateY(-50%) skewY(-8deg) scaleX(0)', opacity: .9}, {transform: 'translateY(-50%) skewY(-8deg) scaleX(1)', opacity: .9, offset: .15}, {transform: 'translateY(-50%) skewY(-8deg) scaleX(1)', opacity: .9, offset: .82}, {transform: 'translateY(-50%) skewY(-8deg) scaleY(0)', opacity: 0}], {duration: D, easing: 'ease-out'}),
+    go(img, [{transform: `translateX(${dir * 70}vw) scale(.9)`, opacity: 0}, {transform: `translateX(${dir * 70}vw) scale(.9)`, opacity: 0, offset: .1},
+      {transform: 'translateX(0) scale(1.05)', opacity: 1, offset: .28}, {transform: `translateX(${-dir * 2}vw) scale(1.1)`, opacity: 1, offset: .82}, {transform: `translateX(${-dir * 30}vw) scale(1.15)`, opacity: 0}], {duration: D, easing: 'ease-out'}),
+    go(q('.txt'), [{transform: `translate(${-dir * 30}vw,-50%)`, opacity: 0}, {transform: `translate(${-dir * 30}vw,-50%)`, opacity: 0, offset: .24},
+      {transform: 'translate(0,-50%)', opacity: 1, offset: .38}, {transform: 'translate(0,-50%)', opacity: 1, offset: .82}, {transform: `translate(${dir * 10}vw,-50%)`, opacity: 0}], {duration: D, easing: 'ease-out'}),
+  ];
+  // 입자: 그림 주위로 타입 색 조각이 터진다
+  for(let i = 0; i < 26; i++){
+    const d = document.createElement('i'), a = rnd(0, Math.PI * 2), dist = rnd(120, 320), w = rnd(10, 24);
+    d.className = 'pt ' + (cfg.shape === 'line' || cfg.shape === 'ring' ? 'diamond' : cfg.shape);
+    const col = pick(cfg.c);
+    d.style.cssText = `left:${cx}px;top:${cy}px;width:${w}px;height:${w}px;background:${col};color:${col};border-color:${col}`;
+    root.appendChild(d);
+    jobs.push(go(d, [{transform: T(0, 0, 'scale(.2)'), opacity: 0}, {transform: T(0, 0, 'scale(.2)'), opacity: 1, offset: .3},
+      {transform: T(Math.cos(a) * dist, Math.sin(a) * dist, 'scale(1) rotate(200deg)'), opacity: 1, offset: .7}, {transform: T(Math.cos(a) * dist * 1.2, Math.sin(a) * dist * 1.2, 'scale(.3)'), opacity: 0}], {duration: D * .7, delay: D * .12, easing: 'ease-out'}));
+  }
+  setTimeout(() => { const f = document.getElementById('field'); if(f){ flash(glow, 380, .7); shake(f, 8, 420); } }, D * .3);
+  await Promise.race([Promise.all(jobs), timeout(D + 600)]);
+  root.remove();
+}
+
 async function playFx(fx, apply){
   const side = sideOf(fx.s), el = spr(side), other = side === 'you' ? 'opp' : 'you';
   const cfg = FX[fx.t] || FX.normal;
@@ -2086,6 +2212,7 @@ async function playFx(fx, apply){
       await anim(el, [{transform:'translateY(0)',opacity:1},{transform:'translateY(80px)',opacity:0}], {duration: 560, easing: 'ease-in'});
       el.style.opacity = 0; break;
     case 'move': {
+      if(fx.cine) await cinematic(fx.cine, fx.t, side === 'you');
       const a = pos(side), b = pos(other);
       if(fx.c === 'physical'){
         const [dx, dy] = towards(side, 60);
