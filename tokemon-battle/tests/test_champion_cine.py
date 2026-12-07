@@ -103,3 +103,33 @@ def test_cinematic_plays_once_on_first_use(env):
     cine = [e["fx"]["cine"] for e in room.log if (e.get("fx") or {}).get("cine")]
     assert len(cine) == 1
     assert cine[0]["move"] == "10만볼트" and cine[0]["id"] == 25 and cine[0]["label"].startswith("대회 우승")
+
+
+def test_admin_can_turn_cinematics_off(env):
+    c, store, records, tour = env
+    _win_tournament(c, tour)
+    cid = records.champions(USERS[0])[0]["id"]
+    h0 = {"x-user": USERS[0]}
+    assert c.get("/api/tour", headers=h0).json()["features"] == {"cine": True}
+    # 관리자가 아니면 못 바꾼다
+    assert c.post("/api/admin/feature", json={"name": "cine", "on": False}, headers=h0).status_code == 403
+    records.backend().set_flag("admins", "boss@x")
+    records._invalidate()
+    boss = {"x-user": "boss@x"}
+    assert c.get("/api/tour", headers=boss).json()["admin"] is True
+    assert c.get("/api/tour", headers=h0).json()["admin"] is False
+    r = c.post("/api/admin/feature", json={"name": "cine", "on": False}, headers=boss)
+    assert r.status_code == 200 and r.json()["features"] == {"cine": False}
+    s = c.get("/api/tour", headers=h0).json()
+    assert s["cups"] == [] and s["features"] == {"cine": False}
+    bad = c.post("/api/tour/cine", json={"id": cid, "mon": "k-M3", "slug": "tackle"}, headers=h0)
+    assert bad.status_code == 400
+    # 꺼져 있으면 대전에 연출을 붙이지 않는다 (기록은 그대로)
+    records.pick_champion(USERS[0], cid, "k-M3", "thunderbolt")
+    code = c.post("/api/create", json={}).json()["code"]
+    c.post("/api/join", json={"code": code, "name": "a", "team": TEAM}, headers=h0)
+    assert all(m["cine"] == {} for m in store.load(code).players[0]["roster"])
+    # 다시 켜면 우승 보상이 보인다
+    c.post("/api/admin/feature", json={"name": "cine", "on": True}, headers=boss)
+    assert c.get("/api/tour", headers=h0).json()["cups"][0]["slug"] == "thunderbolt"
+    assert c.post("/api/admin/feature", json={"name": "nope", "on": True}, headers=boss).status_code == 400

@@ -695,7 +695,7 @@ function tourHTML(){
       `<span class="${x.me ? 'meb' : ''}">${x.place}위 ${esc(x.name)}</span>`).join(' · ')}</span></div>`).join('') : '<p class="sub">아직 끝난 대회가 없어요.</p>';
   const champs = (tourData.champions || []).length ? `<table class="tbl"><thead><tr><th>트레이너</th><th class="n">우승</th></tr></thead><tbody>${
       tourData.champions.map(x => `<tr class="${x.me ? 'me' : ''}"><td>${esc(x.name)}</td><td class="n">${x.n}</td></tr>`).join('')}</tbody></table>` : '<p class="sub">아직 우승자가 없어요.</p>';
-  return `${main}${cupsHTML()}
+  return `${main}${cupsHTML()}${adminHTML()}
     <div class="block two"><div><h2>내 대회 기록</h2><p class="sub">${mine}</p><h2>지난 대회</h2><div class="rooms">${recent}</div></div>
       <div><h2>우승 횟수</h2>${champs}</div></div>`;
 }
@@ -708,6 +708,15 @@ function cupsHTML(){
   if(!cups.length) return '';
   return `<div class="block box"><h2>우승 보상</h2><p class="sub">결승에서 함께한 3마리 중 한 마리의 기술 하나를 우승 기술로 정해요. 그 포켓몬이 대전에서 그 기술을 처음 쓸 때 특별 연출이 나오고, 상대와 관전자도 같이 봐요. 대회마다 한 번만 정할 수 있어요.</p>
     <div class="cups">${cups.map(cupHTML).join('')}</div></div>`;
+}
+/* 관리자: 기능 켜고 끄기 */
+const FEATURE_NAMES = {cine: '대회 우승 기술 시네마틱'};
+function adminHTML(){
+  if(!tourData || !tourData.admin) return '';
+  const f = tourData.features || {};
+  return `<div class="block box"><h2>관리</h2><p class="sub">끄면 우승 보상 화면이 숨고 새로 시작하는 대전에서 연출이 나오지 않아요. 우승 기록은 계속 쌓여요.</p>
+    ${Object.keys(FEATURE_NAMES).map(k => `<div class="cupact"><b style="flex:1">${FEATURE_NAMES[k]}</b><span class="sub" style="margin:0">${f[k] ? '켜짐' : '꺼짐'}</span>
+      <button class="${f[k] ? '' : 'primary'}" data-feat="${k}" data-on="${f[k] ? 0 : 1}">${f[k] ? '끄기' : '켜기'}</button></div>`).join('')}</div>`;
 }
 function cupHTML(c){
   if(c.mon){
@@ -729,6 +738,12 @@ function cupChoice(id){
   return mv ? {c, m, mv} : null;
 }
 function bindCups(){
+  app.querySelectorAll('#tourbox [data-feat]').forEach(b => b.onclick = async () => {
+    if(tourBusy) return; tourBusy = true; setErr('');
+    try{ const r = await call('/api/admin/feature', {name: b.dataset.feat, on: b.dataset.on === '1'}); tourData.features = r.features; }
+    catch(e){ setErr(e.message); }
+    tourBusy = false; loadTour();
+  });
   app.querySelectorAll('#tourbox [data-cid]').forEach(b => b.onclick = () => {
     cineDraft = {id: +b.dataset.cid, key: b.dataset.key, slug: b.dataset.slug};
     loadTour();
