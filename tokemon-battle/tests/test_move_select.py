@@ -121,3 +121,17 @@ def test_pool_endpoint(app_main):
     assert "thunder-shock" in slugs and "thunder" not in slugs
     assert {"type", "power", "cls", "pp", "acc"} <= set(r[2])
     assert c.get("/api/pool", params={"id": 25, "cur": "<bad>"}).status_code == 200
+
+
+def test_select_pool_has_pp_and_scoring_fields(env):
+    c, _, engine = env
+    code, pa, _ = _room(c)
+    s = c.get("/api/state", params={"code": code, "pid": pa}).json()
+    pool = s["select"]["players"][0]["roster"][0]["pool"]
+    assert pool and all(set(engine.POOL_KEYS) <= set(mv) for mv in pool)
+    tb = (
+        next(mv for mv in pool if mv["slug"] == "thunderbolt")
+        if any(mv["slug"] == "thunderbolt" for mv in pool)
+        else pool[0]
+    )
+    assert tb["pp"] == engine.move_data(tb["slug"])["pp"]
