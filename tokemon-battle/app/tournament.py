@@ -3,7 +3,7 @@
 - 정원은 새 대회를 여는 첫 참가자가 고른다 (SIZES). 모집 중에는 바꿀 수 없다.
 
 - 한 번에 대회 하나. 진행 상태는 Redis(store) 에 JSON 하나로 두고, 대회 락을 잡고 고친다.
-- 매칭: 라운드마다 남은 사람을 레이팅(대회 시작 때 값) 순으로 세워 옆 사람끼리 붙인다.
+- 매칭: 라운드마다 남은 사람을 무작위로 섞어 둘씩 붙인다. 레이팅(대회 시작 때 값)은 기록과 부전승 판정에만 쓴다.
 - 경기마다 서버가 방을 만들고, 그 두 사람만 들어올 수 있다 (room.allowed). 관전은 누구나.
 - 경기 방은 보통 대전과 같다 (6마리 중 3마리). 끝나면 일반 대전처럼 전적·레이팅에도 남는다.
 - 방이 열리고 NO_SHOW 초 안에 안 들어오면: 온 사람 부전승, 둘 다 안 오면 레이팅 높은 쪽이 올라간다.
@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import random
 import secrets
 import time
 
@@ -129,17 +130,20 @@ def _start(t: dict) -> None:
     _next_round(t, [p["uid"] for p in t["players"]])
 
 
-def pairings(uids: list[str], rating: dict[str, int]) -> list[tuple[str, str]]:
-    """레이팅 높은 순으로 세워 옆 사람끼리 (1-2, 3-4, ...). 같은 점수면 먼저 들어온 순."""
-    order = sorted(uids, key=lambda u: (-rating.get(u, 0), uids.index(u)))
+def _shuffle(xs: list) -> None:
+    random.shuffle(xs)  # 테스트에서 바꿔 끼운다
+
+
+def pairings(uids: list[str]) -> list[tuple[str, str]]:
+    """무작위로 섞어 옆 사람끼리 (1-2, 3-4, ...)."""
+    order = list(uids)
+    _shuffle(order)
     return [(order[i], order[i + 1]) for i in range(0, len(order) - 1, 2)]
 
 
 def _next_round(t: dict, uids: list[str]) -> None:
-    rating = {p["uid"]: p["rating"] for p in t["players"]}
     matches = [
-        {"a": a, "b": b, "code": "", "opened": 0, "winner": None, "reason": "", "games": 0}
-        for a, b in pairings(uids, rating)
+        {"a": a, "b": b, "code": "", "opened": 0, "winner": None, "reason": "", "games": 0} for a, b in pairings(uids)
     ]
     t["rounds"].append({"name": round_name(len(uids)), "matches": matches})
     for m in matches:
