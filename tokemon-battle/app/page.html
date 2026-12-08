@@ -681,7 +681,7 @@ const banHTML = () => (tourData && tourData.banned || []).length
 function tourHTML(){
   if(!tourData) return `<div class="block"><p class="sub">불러오는 중…</p></div>`;
   const t = tourData.tour, live = t && t.phase !== 'done';
-  const rules = `<p class="sub">${live && t.size ? t.size + '명이' : '정원(8명 또는 16명)이'} 모이면 바로 시작하는 토너먼트예요 (${live && t.size === 16 ? '16강 → ' : ''}8강 → 준결승 → 결승). 새 대회를 여는 사람이 8강·16강을 골라요. 라운드마다 남은 사람을 레이팅 순으로 세워 비슷한 사람끼리 붙어요. 경기는 일반 대전과 같고(6마리 중 3마리) 전적·레이팅에도 남아요.
+  const rules = `<p class="sub">${live && t.size ? t.size + '명이' : '정원(8명 또는 16명)이'} 모이면 바로 시작하는 토너먼트예요 (${live && t.size === 16 ? '16강 → ' : ''}8강 → 준결승 → 결승). 새 대회를 여는 사람이 8강·16강을 골라요. 라운드마다 남은 사람끼리 무작위로 상대가 정해져요. 경기는 일반 대전과 같고(6마리 중 3마리) 전적·레이팅에도 남아요.
     경기 방이 열리고 ${Math.round(((t && t.noShow) || 180) / 60)}분 안에 안 들어오면 상대 부전승(둘 다 안 오면 레이팅 높은 쪽), 무승부면 다시 붙어요.
     우승하면 그 결승에서 쓴 3마리는 다음 대회 한 번 데려갈 수 없어요.</p>${banHTML()}`;
   let main = '';
