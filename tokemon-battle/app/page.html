@@ -2620,6 +2620,128 @@ async function cinematic(c, type, left){
   root.remove();
 }
 
+/* 기술의 궤적을 필드 좌표로 그린다. 빗나감과 실제 피해 반응은 후속 이벤트가 담당한다. */
+function movePattern(fx){
+  const id = fx.slug;
+  if(fx.charge) return 'charge';
+  if(/absorb|drain|leech-life/.test(id)) return 'drain';
+  if(/protect|shield|barrier|reflect|light-screen/.test(id)) return 'shield';
+  if(/thunderbolt|thunder$|lightning|zap-cannon/.test(id)) return 'bolt';
+  if(id === 'fire-blast') return 'fire-glyph';
+  if(id === 'shadow-ball' || id === 'energy-ball') return 'orb';
+  if(id === 'razor-leaf' || id === 'magical-leaf') return 'leaves';
+  if(id === 'swords-dance') return 'swords';
+  if(/flamethrower|ember|incinerate/.test(id)) return 'flame';
+  if(/surf|muddy-water|tsunami/.test(id)) return 'wave';
+  if(/earthquake|fissure|bulldoze|magnitude/.test(id)) return 'quake';
+  if(/slash|claw|cut|blade|scratch/.test(id)) return 'slash';
+  if(/sing|song|voice|growl|roar|screech|boomburst/.test(id)) return 'sound';
+  if(/beam|cannon|hydro-pump|water-gun|laser/.test(id)) return 'beam';
+  if(/bite|fang|crunch/.test(id)) return 'jaws';
+  if(/^(recover|heal-pulse|heal-order|milk-drink|soft-boiled|synthesis|roost|rest|moonlight|morning-sun|life-dew)$/.test(id)) return 'heal';
+  if(/kick|stomp/.test(id)) return 'kick';
+  if(/punch|hammer|palm/.test(id)) return 'punch';
+  if(/spore|powder|mist|smog|haze/.test(id)) return 'cloud';
+  if(/whirl|vortex|tornado|twister|hurricane|spin/.test(id)) return 'spiral';
+  if(/rock-slide|avalanche|meteor|rock-tomb|icicle-crash/.test(id)) return 'fall';
+  if(fx.c === 'status') return 'aura';
+  return fx.c === 'physical' ? 'strike' : 'shot';
+}
+async function drawMove(fx, a, b, el){
+  if(quiet()) return;
+  const target = fx.self ? a : b, pattern = movePattern(fx), cfg = FX[fx.t] || FX.normal;
+  let seed = 2166136261;
+  for(const c of fx.slug) seed = Math.imul(seed ^ c.charCodeAt(0), 16777619) >>> 0;
+  const count = pattern === 'fire-glyph' ? 5 : 3 + seed % 4, phase = (seed >>> 8) / 16777216 * 2 * Math.PI;
+  const size = Math.min(95, target.w), jobs = [];
+  const dx = target.x - a.x, dy = target.y - a.y, dir = dx < 0 ? -1 : 1;
+  function trail(shape, x, y, w, h, angle, points, delay, index){
+    const node = part(x, y, shape, cfg.c[index % cfg.c.length], w, h);
+    jobs.push(fly(node, points.map(([px, py, scale], j) => ({
+      transform: T(px, py, `rotate(${angle}deg) scale(${scale})`),
+      opacity: j === points.length - 1 ? 0 : 1
+    })), 320 + seed % 130, delay, 'ease-in-out'));
+  }
+  if(pattern === 'strike' || pattern === 'slash' || pattern === 'jaws'){
+    jobs.push(anim(el, [{transform:'translate(0,0)'},{transform:`translate(${dx*.35}px,${dy*.35}px)`},{transform:'translate(0,0)'}], {duration:330}));
+  }
+  for(let i = 0; i < count; i++){
+    const u = (i + .5) / count, theta = phase + u * Math.PI * 2;
+    const x = Math.cos(theta) * size * .48, y = Math.sin(theta) * size * .48;
+    const tx = target.x, ty = target.y, delay = i * (22 + seed % 32);
+    switch(pattern){
+      case 'bolt': {
+        const bend = (i % 2 ? 1 : -1) * size * .22;
+        const end = i === count-1 ? 0 : -bend;
+        const start = i === 0 ? 0 : bend;
+        const h = size / count, width = end-start;
+        trail('line', tx+(start+end)/2, ty-size+(i+.5)*h, Math.hypot(width,h)+3, 5,
+          Math.atan2(h,width)*180/Math.PI, [[0,0,.6],[0,0,1],[0,0,1]], delay,i);
+        break;
+      }
+      case 'beam':
+        trail('line', a.x+dx*u, a.y+dy*u, Math.hypot(dx,dy)/count+8, 6+4*Math.sin(Math.PI*u),
+          Math.atan2(dy,dx)*180/Math.PI, [[0,0,.4],[0,0,1],[0,0,.8]],delay,i); break;
+      case 'fire-glyph': {
+        const ray = [-90, -12, 48, 132, 192][i] * Math.PI / 180;
+        const rx = Math.cos(ray)*size*.5, ry = Math.sin(ray)*size*.5;
+        trail('line',a.x,a.y,size*.55,9,ray*180/Math.PI,
+          [[0,0,.12],[dx,dy,.25],[dx+rx*.5,dy+ry*.5,1],[dx+rx,dy+ry,.6]],0,i); break;
+      }
+      case 'orb':
+        trail(i===0?'round':'ring',a.x,a.y,size * (i === 0 ? .42 : .56),size*.44,theta*45,
+          [[x*.4,y*.4,.1],[0,0,1],[dx,dy,.9],[dx,dy,1.3]],i*8,i); break;
+      case 'swords':
+        trail('diamond',tx+x,ty+y,8,size*.6,theta*180/Math.PI,
+          [[0,10,.3],[-x*.4,-y*.4,1],[0,-size*.3,.8]],delay,i); break;
+      case 'leaves':
+        trail('leaf',a.x,a.y,23,11,theta*45,
+          [[0,0,.5],[dx*.35,dy*.35+y,1],[dx*.7,dy*.7-y,.85],[dx,dy,.7]],delay,i); break;
+      case 'flame':
+        trail('drop',a.x,a.y,18,28,45,[[0,0,.25],[dx*.55,dy*.55+y*.25,.8],[dx,dy+y*.65,1.6]],delay,i); break;
+      case 'wave':
+        trail('ring',a.x,a.y,size*.65,size,dir*25,[[0,0,.35],[dx*.65,dy*.65,1],[dx,dy,1.5]],delay,i); break;
+      case 'quake':
+        trail('diamond',tx+(u-.5)*size,ty+size*.4,18,size*.65,0,[[0,8,.1],[0,-12,1],[0,5,.3]],delay,i); break;
+      case 'fall':
+        trail(cfg.shape,tx+x,ty-size,18,24,theta*40,
+          [[-dir*15,-12,.4],[0,size+y*.3,1],[dir*8,size+y*.3-8,.5]],delay,i); break;
+      case 'spiral':
+        trail('ring',tx,ty,size*(.35+u),size*.25,dir*12,
+          [[x*.3,18,.2],[-x*.3,-u*size*.3,.9],[x*.3,-u*size*.7,1]],delay,i); break;
+      case 'cloud':
+        trail('round',tx+x*.5,ty+y*.5,20,16,0,
+          [[0,12,.3],[x*.4,-8,1],[x*.7,-32,1.4]],delay,i); break;
+      case 'kick': case 'punch': {
+        const upward = pattern === 'kick';
+        trail(upward?'line':'round',tx,ty,upward?size*.55:20,upward?7:16,upward?-dir*45:0,
+          [[-dir*size*.45,upward?size*.45:y*.5,.3],[-dir*5,0,1],[x*.3,y*.3,.25]],delay,i); break;
+      }
+      case 'jaws':
+        for(const sign of [-1,1]) trail('diamond',tx+(u-.5)*size*.75,ty,10,24,0,
+          [[0,sign*size*.45,.7],[0,sign*7,1],[0,sign*12,.6]],65,i); break;
+      case 'slash':
+        trail('line',tx+(u-.5)*size*.5,ty,5,size*.7,dir*40,
+          [[-dir*14,-14,.2],[0,0,1],[dir*14,14,.6]],delay+65,i); break;
+      case 'drain':
+        trail('round',tx+x,ty+y,13,13,0,[[0,0,.5],[-dx*.45,-dy*.45+y,1],[-dx-x,-dy-y,.3]],delay,i); break;
+      case 'charge': case 'shield': case 'aura': case 'sound':
+        trail('ring',pattern==='sound'?a.x:tx,pattern==='sound'?a.y:ty,size,size*.8,phase*20,
+          pattern==='sound'?[[0,0,.2],[dx*.55,dy*.55,.8],[dx,dy,1.2]]:
+          pattern==='charge'?[[x,y,.8],[0,0,.45],[0,0,.1]]:
+          pattern==='shield'?[[0,0,.4],[0,0,1],[0,0,1.05]]:
+          [[x,y,.2],[x*.5,y*.5,.5],[0,-size*.4,.8]],delay,i); break;
+      case 'heal':
+        trail('plus',tx+x,ty+y,14,14,0,[[0,8,.4],[0,-8,1],[0,-32,.5]],delay,i); break;
+      case 'strike':
+        trail('star',tx,ty,20,24,theta*45,[[0,0,.3],[x*.45,y*.45,1],[x,y,.5]],85+delay,i); break;
+      default:
+        trail(cfg.shape,a.x,a.y,17,19,theta*45,[[0,0,.4],[dx*.5+x*.5,dy*.5+y,.85],[dx,dy,.6]],delay,i);
+    }
+  }
+  await Promise.all(jobs);
+}
+
 async function playFx(fx, apply){
   const side = sideOf(fx.s), el = spr(side), other = side === 'you' ? 'opp' : 'you';
   const cfg = FX[fx.t] || FX.normal;
@@ -2641,6 +2763,10 @@ async function playFx(fx, apply){
     case 'move': {
       if(fx.cine) await cinematic(fx.cine, fx.t, side === 'you');
       const a = pos(side), b = pos(other), pgo = pogoBattle();
+      if(fx.slug){
+        await drawMove(fx, a, b, el);
+        break;
+      }
       if(pgo) pogoPrefetch();
       if(fx.c === 'physical'){
         const [dx, dy] = towards(side, 60);

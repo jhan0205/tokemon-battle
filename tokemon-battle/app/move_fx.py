@@ -285,7 +285,7 @@ class MoveFx:
             v["invuln"] = hide
         self.say(
             "%s %s" % (E.josa(self.nm(seat), "은", "는"), msg),
-            fx={"k": "move", "s": seat, "t": E.move_data(slug)["type"], "c": "status", "self": True},
+            fx={"k": "move", "slug": slug, "charge": True, "s": seat, "t": E.move_data(slug)["type"], "c": "status", "self": True},
         )
         if slug in CHARGE_BOOST:
             self._stage(seat, *CHARGE_BOOST[slug])

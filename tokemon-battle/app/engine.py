@@ -1152,6 +1152,7 @@ class Room(FX.MoveFx):
                 return
         fx = {
             "k": "move",
+            "slug": slug,
             "s": seat,
             "t": d["type"] or "normal",
             "c": d["cls"],
