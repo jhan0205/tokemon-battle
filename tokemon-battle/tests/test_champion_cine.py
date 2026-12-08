@@ -36,6 +36,7 @@ def env(app_main: ModuleType, monkeypatch):
     monkeypatch.setattr(app_main, "_uid", lambda req: req.headers.get("x-user", ""))
     monkeypatch.setattr(records, "ratings", lambda: ({u: 1400 - 50 * i for i, u in enumerate(USERS)}, {}))
     records._invalidate()
+    monkeypatch.setattr(tour, "_shuffle", lambda xs: None)  # 무작위 대진 대신 들어온 순서대로
     return TestClient(app_main.app, raise_server_exceptions=True), store, records, tour
 
 
