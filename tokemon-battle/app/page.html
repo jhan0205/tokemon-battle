@@ -359,6 +359,14 @@ button.slot0:hover .x{color:var(--hp);font-weight:700}
 .bench{display:grid;gap:8px;margin-top:12px}
 .bn{display:flex;align-items:center;gap:10px;text-align:left;font-weight:600;padding:6px 10px}
 .bn img{height:36px;image-rendering:pixelated}
+.bn{flex-wrap:wrap}
+.bn .bmu{flex-basis:100%;font-size:12px;font-weight:500;color:var(--soft);line-height:1.5}
+.bn .bmu b{color:var(--ink)}
+.bn .bmu .g{color:var(--hp);font-weight:700}.bn .bmu .w{color:var(--hp-low);font-weight:700}
+.mv .eff{display:inline-block;margin-top:2px;font-size:12px;font-weight:700;border-radius:6px;padding:0 6px;background:var(--hair);color:var(--ink)}
+.mv .eff.good{background:var(--hp);color:#fff}.mv .eff.bad{background:var(--hp-mid);color:#fff}.mv .eff.no{background:var(--soft);color:var(--panel)}
+.effnote{margin:8px 0 0;font-size:13px;color:var(--soft);line-height:1.6}
+.effnote small{display:block;font-size:12px}
 .bn .hpbar{flex:1;margin:0;height:8px}
 .log{border:2px solid var(--line);border-radius:14px;background:var(--panel);padding:10px 14px;height:330px;overflow:auto;font-size:14px}
 .log div{padding:1px 0}
@@ -1095,6 +1103,40 @@ async function loadPool(m){
   poolCache[k] = r.pool || [];
   for(const d of poolCache[k]) if(!moveInfo[d.slug]) moveInfo[d.slug] = d;
   return poolCache[k];
+}
+/* 대전 중 기술 상성: 엔진이 로그에 쓰는 기준과 같다 (배율 0 없음, 1보다 크면 굉장, 1보다 작으면 별로) */
+const typeName = t => (TYPE[t] || [t])[0];
+function battleEff(mv, defTypes){
+  if(mv.cls === 'status') return {k: 'st', t: '변화 기술 · 상성 상관없음'};
+  if(!GAME || !defTypes || !defTypes.length) return null;
+  const e = effOn(mv.type, defTypes);
+  if(e === 0) return {k: 'no', t: '효과 없음 ×0', e};
+  if(e > 1) return {k: 'good', t: `효과 굉장 ×${e}`, e};
+  if(e < 1) return {k: 'bad', t: `효과 별로 ×${e === 0.25 ? '¼' : '½'}`, e};
+  return {k: 'mid', t: '보통 ×1', e};
+}
+/* 공격창 밑 설명: 지금 상대에게 내 기술이 어떤지 기준별로 묶어서 */
+function effNoteHTML(moves, opp){
+  if(!opp || !GAME) return '';
+  const groups = {good: [], mid: [], bad: [], no: []};
+  for(const mv of moves){ const r = battleEff(mv, opp.types); if(r && groups[r.k]) groups[r.k].push(mv.name); }
+  const part = (k, label) => groups[k].length ? `${label}: <b>${groups[k].map(esc).join(', ')}</b>` : '';
+  const line = [part('good', '효과 굉장'), part('mid', '보통'), part('bad', '효과 별로'), part('no', '효과 없음')].filter(Boolean).join(' · ');
+  return `<div class="effnote">상대 ${esc(opp.name)}(${(opp.types || []).map(chip).join(' ')}) 기준 · ${line || '공격 기술이 없어요'}
+    <small>효과 굉장 = 2배 이상, 보통 = 1배, 효과 별로 = 1배 미만, 효과 없음 = 0배. 타입 상성만 따진 값이라 특성 등은 반영되지 않아요.</small></div>`;
+}
+/* 대기열 포켓몬 상성: 내 공격 기술로 굉장한 타입(강함), 나를 굉장하게 치는 타입(약함). 지금 상대 타입은 굵게 */
+function benchMatchHTML(m, opp){
+  if(!GAME) return '';
+  const oppT = (opp && opp.types) || [], mark = t => oppT.includes(t) ? `<b>${esc(typeName(t))}</b>` : esc(typeName(t));
+  const strong = new Set();
+  for(const mv of m.moves || []) if(mv.cls !== 'status' && mv.power) for(const t of GAME.types) if(effOn(mv.type, [t]) > 1) strong.add(t);
+  const weak = GAME.types.filter(t => effOn(t, m.types || ['normal']) > 1);
+  const hit = oppT.length && (m.moves || []).some(mv => mv.cls !== 'status' && mv.power && effOn(mv.type, oppT) > 1);
+  const hurt = oppT.some(t => effOn(t, m.types || ['normal']) > 1);
+  const vs = !oppT.length ? '' : hit && !hurt ? '<span class="g">지금 상대에게 유리</span> · ' : hurt && !hit ? '<span class="w">지금 상대에게 불리</span> · '
+    : hit && hurt ? '<span class="g">공격 유리</span>, <span class="w">방어 불리</span> · ' : '';
+  return `<span class="bmu">${vs}강함: ${strong.size ? [...strong].map(mark).join('·') : '없음'} / 약함: ${weak.length ? weak.map(mark).join('·') : '없음'}</span>`;
 }
 /* 기술 고르기 한 칸: 이름, 위력/분류, PP·명중, 효과가 굉장한 타입 */
 function strongAgainst(mv){
@@ -2198,24 +2240,25 @@ function renderControls(waiting){
   const prompt = playing ? '…' : need === 'move' ? `${mine.name}에게 무엇을 시킬까?`
     : need === 'switch' ? '다음에 내보낼 포켓몬을 골라 주세요.'
     : s.locked && !playing ? '기술을 이어서 쓰는 중이에요. 이번 턴은 고르지 않아도 돼요.' : '상대가 고르는 중…';
+  const opp = s.opp && s.opp.active;  // 지금 상대: 기술 상성·대기열 상성의 기준
   const moves = noPP
     ? `<button class="mv" data-m="-1" ${canMove ? '' : 'disabled'}>발버둥<small>쓸 수 있는 기술이 없어요</small></button>`
     : mine.moves.map((m, i) => `<button class="mv" data-m="${i}" style="--c:${(TYPE[m.type]||[])[1]||'#777'}" ${canMove && m.pp > 0 ? '' : 'disabled'}>
-        ${esc(m.name)}${m.boost ? `<span class="bboost" title="뱃지로 위력 ${boostRate()}배">뱃지 ${boostRate()}배</span>` : ''}<small>${esc((TYPE[m.type]||[m.type])[0])} ${CLS[m.cls]||''} ${m.power ? '위력 ' + m.power : ''} PP ${m.pp}/${m.maxpp}</small></button>`).join('');
+        ${esc(m.name)}${m.boost ? `<span class="bboost" title="뱃지로 위력 ${boostRate()}배">뱃지 ${boostRate()}배</span>` : ''}<small>${esc((TYPE[m.type]||[m.type])[0])} ${CLS[m.cls]||''} ${m.power ? '위력 ' + m.power : ''} PP ${m.pp}/${m.maxpp}</small>${(e => e ? `<span class="eff ${e.k}">${esc(e.t)}</span>` : '')(battleEff(m, opp && opp.types))}</button>`).join('');
   const bench = you.team.map((m, i) => {
     if(i === you.active) return '';
     const p = Math.ceil(m.hp * 100 / m.maxhp);
     const ok = m.hp > 0 && (need === 'switch' || (need === 'move' && !s.trapped));
     return `<button class="bn" data-s="${i}" ${ok ? '' : 'disabled'}>${m.front ? `<img src="${esc(img(m.front))}" alt="">` : ''}
       <span>${esc(m.name)} Lv.${m.level}${m.status ? ' ' + STATUS[m.status] : ''}${m.hp <= 0 ? ' 기절' : ''}</span>
-      <span class="hpbar"><i class="${hpClass(p)}" style="width:${p}%"></i></span><span>교체</span></button>`;
+      <span class="hpbar"><i class="${hpClass(p)}" style="width:${p}%"></i></span><span>교체</span>${benchMatchHTML(m, opp)}</button>`;
   }).join('');
   const mustSwitch = need === 'switch';
   const alertBox = mustSwitch ? `<div class="alert" role="alert">${mine.hp > 0 ? '교체할 포켓몬을 골라 주세요.' : esc(iga(mine.name)) + ' 쓰러졌어요! 다음에 내보낼 포켓몬을 골라 주세요.'}
     <small>제한 시간 안에 고르지 않으면 자동으로 나갑니다.</small></div>` : '';
   el.innerHTML = `<div class="timer" id="timer"><div class="tbar"><i></i></div><span></span></div>
     ${alertBox}${mustSwitch ? '' : `<p class="prompt">${esc(prompt)}</p>`}
-    ${mustSwitch ? '' : `<div class="moves">${moves}</div>`}${canMove && s.trapped ? '<p class="sub">묶여 있어서 지금은 교체할 수 없어요.</p>' : ''}<div class="bench">${mustSwitch ? bench.replaceAll('class="bn"', 'class="bn pickme"') : bench}</div>`;
+    ${mustSwitch ? '' : `<div class="moves">${moves}</div>${noPP ? '' : effNoteHTML(mine.moves, opp)}`}${canMove && s.trapped ? '<p class="sub">묶여 있어서 지금은 교체할 수 없어요.</p>' : ''}<div class="bench">${mustSwitch ? bench.replaceAll('class="bn"', 'class="bn pickme"') : bench}</div>`;
   updateTimer();
   if(mustSwitch) notifySwitch();
   el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => send('move', +b.dataset.m));
