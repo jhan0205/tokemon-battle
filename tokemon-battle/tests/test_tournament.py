@@ -1,4 +1,4 @@
-"""대회: 8명이 모이면 시작, 레이팅 비슷한 사람끼리 매칭, 경기·순위 기록."""
+"""대회: 8명이 모이면 시작, 무작위 대진, 경기·순위 기록. (테스트는 섞지 않아 들어온 순서대로 붙는다)"""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ def env(app_main: ModuleType, monkeypatch):
     # 레이팅: u0 이 가장 높고 u7 이 가장 낮다
     monkeypatch.setattr(records, "ratings", lambda: ({u: 1400 - 50 * i for i, u in enumerate(USERS)}, {}))
     records._invalidate()
+    monkeypatch.setattr(tour, "_shuffle", lambda xs: None)  # 무작위 대진 대신 들어온 순서대로
     return TestClient(app_main.app, raise_server_exceptions=True), store, records, tour
 
 
@@ -59,14 +60,14 @@ def _play(c, store, code, a, b, winner):
     c.post("/api/leave", json={"code": code, "pid": loser_pid})
 
 
-def test_starts_only_with_eight_and_pairs_by_rating(env):
+def test_starts_only_with_eight(env):
     c, _, _, tour = env
     t = _join_all(c, 7)
     assert t["phase"] == "open" and len(t["players"]) == 7
     t = c.post("/api/tour/join", json={"name": "선수7"}, headers={"x-user": USERS[7]}).json()["tour"]
     assert t["phase"] == "running" and t["rounds"][0]["name"] == "8강"
     pairs = [(m["a"], m["b"]) for m in t["rounds"][0]["matches"]]
-    assert pairs == [(0, 1), (2, 3), (4, 5), (6, 7)]  # 레이팅 순으로 옆 사람끼리
+    assert pairs == [(0, 1), (2, 3), (4, 5), (6, 7)]  # 섞지 않으면 들어온 순서대로 옆 사람끼리
     assert all(m["code"] for m in t["rounds"][0]["matches"])
     assert "@" not in str(t)  # 아이디(이메일)는 화면에 보내지 않는다
     r = c.post("/api/tour/join", json={"name": "늦음"}, headers={"x-user": "late@x"})
@@ -106,7 +107,7 @@ def test_full_tournament_records_places(env):
             _play(c, store, m["code"], m["a"], m["b"], winner=m["a"])  # 레이팅 높은 쪽이 이긴다
     t = _cur(tour)
     assert t["phase"] == "done"
-    # 준결승은 u0-u2, u4-u6 (남은 사람끼리 다시 레이팅 순), 결승은 u0-u4
+    # 준결승은 u0-u2, u4-u6 (남은 사람끼리 다시 짝), 결승은 u0-u4
     assert t["places"][USERS[0]] == 1 and t["places"][USERS[4]] == 2
     assert {t["places"][u] for u in (USERS[2], USERS[6])} == {3}
     assert {t["places"][u] for u in (USERS[1], USERS[3], USERS[5], USERS[7])} == {5}
@@ -168,3 +169,12 @@ def test_my_match_is_shown_to_me(env):
     v = c.get("/api/tour", headers={"x-user": USERS[3]}).json()["tour"]
     assert v["me"] == 3 and v["mine"]["opp"] == 2 and v["mine"]["round"] == "8강" and v["mine"]["code"]
     assert c.get("/api/tour", headers={"x-user": "watcher@x"}).json()["tour"]["mine"] is None
+
+
+def test_pairings_are_random(env):
+    """실제로는 라운드마다 무작위로 섞는다: 레이팅 순 대진이 고정되지 않는다."""
+    _, _, _, tour = env
+    tour._shuffle = tour.random.shuffle  # env 가 끈 섞기를 다시 켠다 (monkeypatch 가 끝나면 되돌린다)
+    seen = {tuple(tour.pairings(list("abcdefgh"))) for _ in range(50)}
+    assert len(seen) > 1
+    assert all(sorted(x for p in s for x in p) == list("abcdefgh") for s in seen)
